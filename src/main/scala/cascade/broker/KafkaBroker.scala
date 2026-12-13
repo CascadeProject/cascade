@@ -253,6 +253,9 @@ final class KafkaBroker(
 
   def connectionAdmissionSnapshot: ConnectionAdmissionSnapshot = connectionAdmission.snapshot
 
+  private[cascade] def groupCoordinatorReady(groupId: String): Boolean =
+    Option(clusterManager).exists(_.ownsCoordinator(groupId))
+
   def requestAdmissionSnapshot: RequestAdmissionSnapshot = requestAdmission.snapshot
 
   def requestQuotaSnapshot: RequestQuotaSnapshot = requestQuota.snapshot

@@ -85,7 +85,8 @@ final class ClusterFaultQualificationSuite extends FunSuite:
           val node = cluster.nodes(firstController - 1)
           s"${node.host}:${node.port}"
         }
-        Thread.sleep(750L)
+        cluster.awaitGroupOwner(groupId, majority)
+        assert(cluster.broker(firstController).metricsSnapshot.brokerFenced)
         assertEquals(offsetCommitError(isolatedBootstrap, groupId, topicPartition, 99L), Errors.NotCoordinator)
 
         val majorityReader = KafkaConsumer[Array[Byte], Array[Byte]](groupConsumerProperties(majorityBootstrap, groupId))
@@ -99,6 +100,7 @@ final class ClusterFaultQualificationSuite extends FunSuite:
         finally majorityReader.close()
 
         cluster.faults.heal()
+        cluster.awaitGroupOwner(groupId, cluster.runningNodeIds)
         val healed = KafkaConsumer[Array[Byte], Array[Byte]](groupConsumerProperties(cluster.bootstrapServers, groupId))
         try
           assertEquals(

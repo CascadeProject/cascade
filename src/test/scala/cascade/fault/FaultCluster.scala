@@ -83,6 +83,25 @@ final class FaultCluster(
 
   def runningNodeIds: Set[Int] = running.keySet.toSet
 
+  /** Wait for a committed membership view and the actual installed shard, not just election. */
+  def awaitGroupOwner(group: String, eligible: Set[Int]): Int =
+    val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(20L)
+    val key = cascade.coordinator.CoordinatorKey.group(group)
+    val owner = cascade.cluster.CoordinatorRouting.owner(key.routingKey, nodes.filter(n => eligible(n.id))).get
+    def converged: Boolean =
+      eligible.forall { id =>
+        val broker = running(id)
+        broker.healthSnapshot.ready && broker.groupCoordinatorReady(group) == (id == owner.id) &&
+          cascade.coordinator.CoordinatorProbe.snapshot(nodes.find(_.id == id).get)._3.unavailableBrokerIds ==
+            nodes.map(_.id).toSet.diff(eligible)
+      }
+    var ready = false
+    while !ready && System.nanoTime() < deadline do
+      ready = try converged catch case _: java.io.IOException => false
+      if !ready then Thread.sleep(25L)
+    require(ready, s"group $group did not converge to owner ${owner.id} on voters $eligible")
+    owner.id
+
   override def close(): Unit =
     running.values.toVector.foreach(_.close())
     running.clear()

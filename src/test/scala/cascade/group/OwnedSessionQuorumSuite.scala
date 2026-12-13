@@ -18,7 +18,10 @@ final class OwnedSessionQuorumSuite extends FunSuite:
       val owner = cluster.nodes.find(_.id != controller.id).get
       val names = Iterator.from(0).map(i => s"owned-session-$i")
         .filter(key => CoordinatorRouting.owner(CoordinatorKey.group(key).routingKey, cluster.nodes).exists(_.id == owner.id)).take(2).toVector
-      val members = names.map(name => name -> joinAndSync(owner, name)).toMap
+      val members = names.map { name =>
+        assertEquals(cluster.awaitGroupOwner(name, cluster.runningNodeIds), owner.id)
+        name -> joinAndSync(owner, name)
+      }.toMap
       val end = System.nanoTime() + java.time.Duration.ofSeconds(6).toNanos
       var heartbeatSuccesses = 0
       var committedWrites = 0
