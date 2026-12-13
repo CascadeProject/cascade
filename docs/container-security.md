@@ -4,6 +4,8 @@ I do not publish when vulnerability scanning fails. Unit tests, non-root executi
 
 ## Policy
 
+The 1.17.0 candidate pins the six runtime APKs explicitly. Only [musl](https://pkgs.alpinelinux.org/package/edge/main/x86_64/musl) uses the tagged Alpine edge repository (`1.2.6-r7`). The remaining packages, including [tzdata](https://pkgs.alpinelinux.org/package/v3.24/main/x86_64/tzdata) `2026f-r0`, come from the stable 3.24 repositories. An upstream package replacement must fail the build until I review the new pin, rebuild without the runtime-stage cache and scan the resulting image. Earlier scan results do not carry over.
+
 `scripts/qualify-image-security.mjs` accepts a local image, its release version, and a new evidence directory. It requires Node 22 or newer, Docker with the containerd image store, Docker Scout, and `tar`. Linux CI installs Scout 1.24.0 from its official release archive with a checked-in SHA-256 checksum. Scanner download, authentication, network, or database errors block release, including on untrusted/fork CI runs where credentials may be unavailable.
 
 The gate inspects the immutable image ID, exports it locally, verifies the SHA-256/size chain of its OCI metadata, and reads the exact SPDX attestation attached to the Linux/amd64 runtime. It validates the runtime user/version, provenance subject, and inventory entries for the application, Scala, JDK, musl, C++ support, base configuration and certificates. OpenSSL, glibc, BusyBox and APK-tool packages are forbidden in the minimal runtime. It never extracts arbitrary archive paths onto the filesystem.
