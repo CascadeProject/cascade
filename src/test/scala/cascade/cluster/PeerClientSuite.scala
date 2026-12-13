@@ -9,6 +9,22 @@ import java.util.concurrent.{CompletableFuture, LinkedBlockingQueue, TimeUnit}
 import javax.net.ssl.{SSLServerSocket, SSLSocket}
 
 final class PeerClientSuite extends munit.FunSuite:
+  test("ordered peer I/O and reconnects make progress on a single Java 21 carrier") {
+    val executable = java.nio.file.Path.of(System.getProperty("java.home"), "bin",
+      if System.getProperty("os.name").startsWith("Windows") then "java.exe" else "java")
+    val probe = ProcessBuilder(
+      executable.toString,
+      "-Djdk.virtualThreadScheduler.parallelism=1",
+      "-Djdk.virtualThreadScheduler.maxPoolSize=1",
+      "-cp", System.getProperty("java.class.path"),
+      "cascade.cluster.PeerProgressProbe"
+    ).inheritIO().start()
+    try
+      assert(probe.waitFor(15L, TimeUnit.SECONDS), "one-carrier peer probe stalled")
+      assertEquals(probe.exitValue(), 0)
+    finally if probe.isAlive then probe.destroyForcibly(): Unit
+  }
+
   test("sends the local node claim and preserves response correlation") {
     val server = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
     val clientId = CompletableFuture[String]()
@@ -151,3 +167,52 @@ final class PeerClientSuite extends munit.FunSuite:
     output.writeInt(4)
     output.writeInt(correlationId)
     output.flush()
+
+/** Separate JVM: pinning is otherwise masked by idle carriers on developer machines. */
+object PeerProgressProbe:
+  def main(args: Array[String]): Unit =
+    val server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
+    val client = PeerClient()
+    val node = ClusterNode(1, "127.0.0.1", server.getLocalPort)
+    val workers = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()
+    try
+      val responder = workers.submit[Unit](() =>
+        for count <- List(1, 8) do
+          val socket = server.accept()
+          try
+            val input = DataInputStream(socket.getInputStream)
+            val output = DataOutputStream(socket.getOutputStream)
+            for _ <- 1 to count do
+              val bytes = new Array[Byte](input.readInt())
+              input.readFully(bytes)
+              val request = ByteCursor(bytes)
+              require(request.readShort() == InternalApi.Ping && request.readShort() == 0)
+              val id = request.readInt()
+              request.readNullableString()
+              val value = request.readInt()
+              output.writeInt(8)
+              output.writeInt(if count == 1 then id + 1 else id)
+              output.writeInt(value)
+              output.flush()
+          finally socket.close()
+      )
+      def ping(value: Int): Int =
+        val payload = cascade.protocol.ByteWriter().writeInt(value).result()
+        val response = client.call(node, InternalApi.Ping, payload, 3000)
+        val result = response.readInt()
+        response.ensureFullyRead()
+        result
+      workers.submit[Unit](() =>
+        try
+          ping(0)
+          throw AssertionError("accepted a response with the wrong correlation")
+        catch case error: cascade.protocol.ProtocolException =>
+          require(error.getMessage.contains("correlation mismatch"))
+      ).get(5L, TimeUnit.SECONDS)
+      val calls = (1 to 8).map(i => workers.submit[Int](() => ping(i)))
+      calls.zipWithIndex.foreach((call, index) => require(call.get(5L, TimeUnit.SECONDS) == index + 1))
+      responder.get(5L, TimeUnit.SECONDS)
+    finally
+      server.close()
+      workers.shutdownNow(): Unit
+      client.close()
