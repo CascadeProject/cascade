@@ -11,6 +11,10 @@ Kafka connections are long-lived and request processing can block on storage, re
 
 Cascade uses Java 21 virtual threads for connection and peer-request isolation. Requests remain ordered within one client connection. Persistent peer connections avoid reconnecting for every replication or controller request.
 
+I use a reentrant lock for each peer's request/response exchange. Blocking on a peer while holding a Java 21 intrinsic monitor can pin the carrier needed to run the response handler. A failed exchange closes the socket before releasing the lock; queued callers reconnect through the same ordered lane. Metadata mutations, replica fences, and coordinator checkpoints also use reentrant locks where they can span blocking work. Group and transaction waiters release their lock through a condition and recheck the predicate on wakeup.
+
+The peer regression test forks a JVM with just one carrier and exercises a bad correlation, reconnection, and concurrent calls. I also run the complete suite with `JAVA_TOOL_OPTIONS=-XX:ActiveProcessorCount=4` to reproduce small runner conditions without increasing scheduler parallelism or request timeouts.
+
 Virtual threads do not replace admission control: the broker bounds global/per-IP connections, in-flight requests, frame sizes, coordinator queues, and per-principal traffic. TLS/SASL identity and authorization remain connection-scoped.
 
 ## Alternatives considered

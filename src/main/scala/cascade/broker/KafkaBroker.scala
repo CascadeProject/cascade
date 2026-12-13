@@ -1,5 +1,7 @@
 package cascade.broker
 
+import cascade.concurrent.IoLock
+
 import cascade.cluster.{ClusterManager, ClusterNode, PeerClient, PeerTransport, ReplicationManager}
 import cascade.coordinator.{CoordinatorReadMetrics, CoordinatorStateMachine}
 import cascade.delivery.DeliveryCoordinator
@@ -107,8 +109,8 @@ final class KafkaBroker(
     config.storageLifecycle,
     (event, error) => eventLog.error(event, error, brokerFields)
   )
-  private val groupStateLock = Object()
-  private val deliveryStateLock = Object()
+  private val groupStateLock = IoLock()
+  private val deliveryStateLock = IoLock()
   private val coordinatorReadMetrics = CoordinatorReadMetrics()
   private val clustered = config.clusterNodes.nonEmpty
   private val groupCoordinator = GroupCoordinator(

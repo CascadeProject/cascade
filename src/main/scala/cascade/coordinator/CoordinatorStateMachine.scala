@@ -1,5 +1,7 @@
 package cascade.coordinator
 
+import cascade.concurrent.IoLock
+
 import cascade.cluster.{ClusterFeature, ClusterManager, CoordinatorMetadata}
 import cascade.delivery.DeliveryCoordinator
 import cascade.delivery.DeliveryCodec
@@ -15,7 +17,7 @@ final class CoordinatorStateMachine(
 ) extends CoordinatorCheckpoint,
       AutoCloseable:
   private val closed = AtomicBoolean(false)
-  private val stateLock = Object()
+  private val stateLock = IoLock()
   private var installedVersion = -1L
   private var installed = CoordinatorMetadata.Empty
   private var baseline = Vector.empty[Vector[Byte]]
@@ -60,7 +62,7 @@ final class CoordinatorStateMachine(
     val (deliveryImage, acknowledgedDelivery) = delivery.stagedImages
     val candidate = snapshots.capture(groupImage, deliveryImage)
     val acknowledged = snapshots.capture(acknowledgedGroup, acknowledgedDelivery)
-    val (base, before, after, intendedShards) = stateLock.synchronized {
+    val (base, before, after, intendedShards) = stateLock.exclusive {
       val eligible = Vector(CoordinatorDomain.Group, CoordinatorDomain.Transaction).filter(domains).flatMap {
         case CoordinatorDomain.Group       => 0 until CoordinatorShard.Buckets
         case CoordinatorDomain.Transaction => CoordinatorShard.Buckets until CoordinatorShard.Count
@@ -85,7 +87,7 @@ final class CoordinatorStateMachine(
               cluster.commitCoordinatorDelta(delta)
             case None => !cluster.isBrokerFenced
         else
-          stateLock.synchronized {
+          stateLock.exclusive {
             cluster.commitCoordinatorState(
               installed.version,
               GroupCodec.encode(groupImage).toVector,
@@ -104,18 +106,18 @@ final class CoordinatorStateMachine(
       expirationExecutor.awaitTermination(5L, TimeUnit.SECONDS): Unit
 
   private def install(metadata: CoordinatorMetadata): Unit =
-    val selected = stateLock.synchronized(selectLatest(metadata).nonEmpty)
+    val selected = stateLock.exclusive(selectLatest(metadata).nonEmpty)
     if selected then
-      groups.installLatestImage(() => stateLock.synchronized {
+      groups.installLatestImage(() => stateLock.exclusive {
         val candidate = installed
         val renewSessions = installedGroupOwnerTerm < 0L || candidate.ownerTerm != installedGroupOwnerTerm
         installedGroupOwnerTerm = candidate.ownerTerm
         candidate.groupImage -> renewSessions
       })
-      delivery.installLatestImage(() => stateLock.synchronized(installed.deliveryImage))
+      delivery.installLatestImage(() => stateLock.exclusive(installed.deliveryImage))
       cluster.coordinatorStateInstalled(metadata)
 
-  private def recordLatest(metadata: CoordinatorMetadata, shards: Vector[Int]): Unit = stateLock.synchronized {
+  private def recordLatest(metadata: CoordinatorMetadata, shards: Vector[Int]): Unit = stateLock.exclusive {
     val candidate = if installedVersion < 0L then metadata
     else CoordinatorShardState.mergeMonotonic(installed, metadata).getOrElse(installed)
     installedVersion = candidate.version

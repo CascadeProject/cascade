@@ -868,7 +868,7 @@ final class DeliveryCoordinatorSuite extends FunSuite:
 
   test("cluster mode commits a transaction outcome and its consumer offsets in one checkpoint") {
     val directory = Files.createTempDirectory("cascade-delivery-atomic-image")
-    val stateLock = Object()
+    val stateLock = cascade.concurrent.IoLock()
     val registry = TopicRegistry(directory.resolve("data"), 1024 * 1024, FlushPolicy.Sync)
     val groups = GroupCoordinator(
       directory.resolve("offsets.log"),
@@ -931,7 +931,7 @@ final class DeliveryCoordinatorSuite extends FunSuite:
 
   test("a transactional append is not acknowledged when its range misses the coordinator quorum") {
     val directory = Files.createTempDirectory("cascade-delivery-range-quorum")
-    val stateLock = Object()
+    val stateLock = cascade.concurrent.IoLock()
     val registry = TopicRegistry(directory.resolve("data"), 1024 * 1024, FlushPolicy.Sync)
     val groups = GroupCoordinator(directory.resolve("offsets.log"), stateLock, durableLocal = false, scheduleExpiration = false)
     val delivery = DeliveryCoordinator(

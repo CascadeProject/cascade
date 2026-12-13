@@ -1,5 +1,7 @@
 package cascade.group
 
+import cascade.concurrent.IoLock
+
 import cascade.coordinator.{CoordinatorCheckpoint, CoordinatorReadMetrics}
 import cascade.protocol.Errors
 import java.nio.file.Path
@@ -56,7 +58,7 @@ private final class ManagedGroup:
 /** Classic group coordinator with snapshot installation and durable local offsets. */
 final class GroupCoordinator(
     offsetPath: Path,
-    stateLock: Object = Object(),
+    stateLock: IoLock = IoLock(),
     durableLocal: Boolean = true,
     scheduleExpiration: Boolean = true,
     offsetRetentionMillis: Long = -1L,
@@ -81,14 +83,14 @@ final class GroupCoordinator(
   }
   expirationExecutor.foreach(_.scheduleWithFixedDelay(() => expireNow(), 1L, 1L, TimeUnit.SECONDS): Unit)
 
-  def attachCheckpoint(value: CoordinatorCheckpoint): Unit = stateLock.synchronized {
+  def attachCheckpoint(value: CoordinatorCheckpoint): Unit = stateLock.exclusive {
     checkpoint = value
   }
 
-  def snapshotBytes: Array[Byte] = stateLock.synchronized(GroupCodec.encode(snapshotImage()))
+  def snapshotBytes: Array[Byte] = stateLock.exclusive(GroupCodec.encode(snapshotImage()))
 
   /** Detached current image for tests, administration, and explicit state transfer. */
-  private[cascade] def image: GroupImage = stateLock.synchronized(snapshotImage())
+  private[cascade] def image: GroupImage = stateLock.exclusive(snapshotImage())
 
   /** Lock-free immutable image captured immediately before the current checkpoint. */
   private[cascade] def stagedImage: GroupImage = checkpointImage
@@ -97,7 +99,7 @@ final class GroupCoordinator(
   private[cascade] def stagedImages: (GroupImage, GroupImage) = checkpointImage -> acknowledgedImage
 
   /** Resolve the newest distributed image only after this service's mutation lock is held. */
-  private[cascade] def installLatestImage(resolve: () => (GroupImage, Boolean)): Unit = stateLock.synchronized {
+  private[cascade] def installLatestImage(resolve: () => (GroupImage, Boolean)): Unit = stateLock.exclusive {
     val (image, renewSessions) = resolve()
     installImage(image, renewSessions)
   }
@@ -142,7 +144,7 @@ final class GroupCoordinator(
       )
     }
 
-  private[cascade] def deleteGroup(groupId: String, admission: () => Short): Short = stateLock.synchronized {
+  private[cascade] def deleteGroup(groupId: String, admission: () => Short): Short = stateLock.exclusive {
     def complete(error: Short): Short =
       readMetrics.recordGroupDelete(error == Errors.None)
       error
@@ -163,11 +165,11 @@ final class GroupCoordinator(
     complete(if checkpointState() then Errors.None else Errors.CoordinatorNotAvailable)
   }
 
-  def installSnapshot(bytes: Vector[Byte]): Unit = stateLock.synchronized {
+  def installSnapshot(bytes: Vector[Byte]): Unit = stateLock.exclusive {
     installImage(if bytes.isEmpty then GroupImage.Empty else GroupCodec.decode(bytes.toArray), renewSessions = true)
   }
 
-  private[cascade] def installCommittedImage(image: GroupImage, renewSessions: Boolean): Unit = stateLock.synchronized {
+  private[cascade] def installCommittedImage(image: GroupImage, renewSessions: Boolean): Unit = stateLock.exclusive {
     installImage(image, renewSessions)
   }
 
@@ -177,7 +179,7 @@ final class GroupCoordinator(
       partitionCount: String => Int,
       topicNames: () => Vector[String] = () => Vector.empty,
       heartbeatIntervalMillis: Int = 5000
-  ): ConsumerHeartbeatResult = stateLock.synchronized {
+  ): ConsumerHeartbeatResult = stateLock.exclusive {
     def failure(code: Short, message: String, epoch: Int = command.memberEpoch): ConsumerHeartbeatResult =
       ConsumerHeartbeatResult(code, Some(message), Option(command.memberId).filter(_.nonEmpty), epoch, heartbeatIntervalMillis, None)
 
@@ -320,7 +322,7 @@ final class GroupCoordinator(
           )
   }
 
-  def join(command: JoinGroupCommand): JoinGroupResult = stateLock.synchronized {
+  def join(command: JoinGroupCommand): JoinGroupResult = stateLock.exclusive {
     if command.groupId.isEmpty then return joinError(Errors.InvalidGroupId, command.memberId)
     if command.sessionTimeoutMillis <= 0 || command.rebalanceTimeoutMillis <= 0 then
       return joinError(Errors.InvalidSessionTimeout, command.memberId)
@@ -414,7 +416,7 @@ final class GroupCoordinator(
       memberId: String,
       groupInstanceId: Option[String],
       assignments: Vector[(String, Array[Byte])]
-  ): SyncGroupResult = stateLock.synchronized {
+  ): SyncGroupResult = stateLock.exclusive {
     groups.get(groupId) match
       case None => SyncGroupResult(Errors.UnknownMemberId, EmptyAssignment)
       case Some(group) =>
@@ -432,7 +434,7 @@ final class GroupCoordinator(
               }
               group.phase = GroupStatus.Stable
               changed = true
-              stateLock.notifyAll()
+              stateLock.signalChange()
             else if group.phase == GroupStatus.CompletingRebalance then awaitSync(group, memberId)
 
             if changed && !checkpointState() then
@@ -446,7 +448,7 @@ final class GroupCoordinator(
               case None    => SyncGroupResult(Errors.UnknownMemberId, EmptyAssignment)
   }
 
-  def heartbeat(groupId: String, generationId: Int, memberId: String, groupInstanceId: Option[String] = None): Short = stateLock.synchronized {
+  def heartbeat(groupId: String, generationId: Int, memberId: String, groupInstanceId: Option[String] = None): Short = stateLock.exclusive {
     groups.get(groupId) match
       case None => Errors.UnknownMemberId
       case Some(group) =>
@@ -458,7 +460,7 @@ final class GroupCoordinator(
             Errors.None
   }
 
-  def leave(groupId: String, memberId: String): Short = stateLock.synchronized {
+  def leave(groupId: String, memberId: String): Short = stateLock.exclusive {
     groups.get(groupId) match
       case None => Errors.UnknownMemberId
       case Some(group) if group.members.remove(memberId).isEmpty => Errors.UnknownMemberId
@@ -468,7 +470,7 @@ final class GroupCoordinator(
         else if group.phase == GroupStatus.PreparingRebalance then
           if group.joined.size == group.members.size then completeJoin(group)
         else beginRebalance(group, System.currentTimeMillis())
-        stateLock.notifyAll()
+        stateLock.signalChange()
         if checkpointState() then Errors.None else Errors.CoordinatorNotAvailable
   }
 
@@ -493,7 +495,7 @@ final class GroupCoordinator(
       generationId: Int,
       memberId: String,
       groupInstanceId: Option[String]
-  ): Short = stateLock.synchronized {
+  ): Short = stateLock.exclusive {
     if groupId.isEmpty then Errors.InvalidGroupId
     else if generationId < 0 then Errors.None
     else consumerGroups.get(groupId) match
@@ -507,7 +509,7 @@ final class GroupCoordinator(
   private[cascade] def commitOffsetBatch(
       commands: Vector[OffsetCommitCommand],
       admission: Int => Short = _ => Errors.None
-  ): Vector[Short] = stateLock.synchronized {
+  ): Vector[Short] = stateLock.exclusive {
     val results = commands.zipWithIndex.map { (command, index) =>
       val gate = admission(index)
       if gate != Errors.None then gate
@@ -567,7 +569,7 @@ final class GroupCoordinator(
         case Some(_) => Errors.None
 
   /** Holds the group mutation boundary while a transaction publishes its combined coordinator checkpoint. */
-  private[cascade] def commitReplicatedOffsets(values: Vector[OffsetCommitValue])(operation: => Boolean): Boolean = stateLock.synchronized {
+  private[cascade] def commitReplicatedOffsets(values: Vector[OffsetCommitValue])(operation: => Boolean): Boolean = stateLock.exclusive {
     offsets.commit(values, durableLocal, publish = false)
     stateVersion = Math.addExact(stateVersion, 1L)
     checkpointImage = snapshotImage()
@@ -587,7 +589,7 @@ final class GroupCoordinator(
       groupId: String,
       keys: Vector[GroupOffsetKey],
       admission: () => Short
-  ): OffsetDeleteResult = stateLock.synchronized {
+  ): OffsetDeleteResult = stateLock.exclusive {
     val gate = admission()
     if gate != Errors.None then return OffsetDeleteResult(gate, Map.empty)
     if groupId.isEmpty then return OffsetDeleteResult(Errors.InvalidGroupId, Map.empty)
@@ -637,7 +639,7 @@ final class GroupCoordinator(
     group.members.valuesIterator.foreach(_.assignment = EmptyAssignment)
     val timeoutMillis = group.members.valuesIterator.map(_.rebalanceTimeoutMillis.toLong).maxOption.getOrElse(1000L)
     group.rebalanceDeadlineMillis = now + timeoutMillis
-    stateLock.notifyAll()
+    stateLock.signalChange()
 
   private def completeJoin(group: ManagedGroup): Unit =
     if group.members.isEmpty then resetEmpty(group)
@@ -646,12 +648,12 @@ final class GroupCoordinator(
       if !group.members.contains(group.leaderId) then group.leaderId = group.members.head._1
       group.protocolName = commonProtocol(group.members.valuesIterator.toVector).getOrElse("")
       group.phase = GroupStatus.CompletingRebalance
-      stateLock.notifyAll()
+      stateLock.signalChange()
 
   private def awaitJoin(group: ManagedGroup, memberId: String): Unit =
     var remainingMillis = group.rebalanceDeadlineMillis - System.currentTimeMillis()
     while group.phase == GroupStatus.PreparingRebalance && group.members.contains(memberId) && remainingMillis > 0L do
-      stateLock.wait(math.max(1L, remainingMillis))
+      stateLock.awaitChange(math.max(1L, remainingMillis))
       remainingMillis = group.rebalanceDeadlineMillis - System.currentTimeMillis()
     if group.phase == GroupStatus.PreparingRebalance then
       group.members.keysIterator.filterNot(group.joined.contains).toVector.foreach(group.members.remove)
@@ -660,7 +662,7 @@ final class GroupCoordinator(
   private def awaitSync(group: ManagedGroup, memberId: String): Unit =
     var remainingMillis = group.rebalanceDeadlineMillis - System.currentTimeMillis()
     while group.phase == GroupStatus.CompletingRebalance && group.members.contains(memberId) && remainingMillis > 0L do
-      stateLock.wait(math.max(1L, remainingMillis))
+      stateLock.awaitChange(math.max(1L, remainingMillis))
       remainingMillis = group.rebalanceDeadlineMillis - System.currentTimeMillis()
 
   private def validateMember(
@@ -683,7 +685,7 @@ final class GroupCoordinator(
     }
 
   /** Routing ownership, not image readiness, defines acquisition of a fresh session lease. */
-  private[cascade] def expireOwned(nowMillis: Long, assigned: String => Boolean, ready: String => Boolean): Unit = stateLock.synchronized {
+  private[cascade] def expireOwned(nowMillis: Long, assigned: String => Boolean, ready: String => Boolean): Unit = stateLock.exclusive {
     val owned = (groups.keySet ++ consumerGroups.keySet).iterator.filter(assigned).toSet
     (owned -- expirationOwners).foreach { id =>
       groups.get(id).foreach(_.members.valuesIterator.foreach(member => member.lastHeartbeatMillis = nowMillis))
@@ -693,7 +695,7 @@ final class GroupCoordinator(
     expireNow(nowMillis, id => assigned(id) && ready(id))
   }
 
-  def expireNow(nowMillis: Long = System.currentTimeMillis(), eligible: String => Boolean = _ => true): Unit = stateLock.synchronized {
+  def expireNow(nowMillis: Long = System.currentTimeMillis(), eligible: String => Boolean = _ => true): Unit = stateLock.exclusive {
     val now = nowMillis
     var changed = false
     groups.iterator.filter(entry => eligible(entry._1)).foreach { case (_, group) =>
@@ -709,7 +711,7 @@ final class GroupCoordinator(
           changed = true
           expired.foreach(group.members.remove)
           if group.members.isEmpty then resetEmpty(group) else beginRebalance(group, now)
-          stateLock.notifyAll()
+          stateLock.signalChange()
     }
     consumerGroups.iterator.filter(entry => eligible(entry._1)).foreach { case (_, group) =>
       val expired = group.members.valuesIterator
@@ -900,7 +902,7 @@ final class GroupCoordinator(
     checkpointImage = image
     acknowledgedImage = image
     acknowledgedAdmin = GroupAdminReadView.from(image)
-    stateLock.notifyAll()
+    stateLock.signalChange()
 
   private def rebalanceConsumerGroup(group: ManagedConsumerGroup, partitionCount: String => Int): Unit =
     group.groupEpoch = Math.addExact(group.groupEpoch, 1)

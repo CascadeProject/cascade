@@ -1,5 +1,7 @@
 package cascade.delivery
 
+import cascade.concurrent.IoLock
+
 import cascade.cluster.{ReplicatedAppendResult, ReplicatedAppender}
 import cascade.coordinator.{CoordinatorCheckpoint, CoordinatorReadMetrics}
 import cascade.group.{CommittedOffset, GroupCoordinator, GroupOffsetKey, OffsetCommitValue}
@@ -24,7 +26,7 @@ final class DeliveryCoordinator(
     statePath: Path,
     registry: TopicRegistry,
     groups: GroupCoordinator,
-    stateLock: Object = Object(),
+    stateLock: IoLock = IoLock(),
     durableLocal: Boolean = true,
     scheduleExpiration: Boolean = true,
     journalCompactionBytes: Long = Long.MaxValue,
@@ -32,7 +34,7 @@ final class DeliveryCoordinator(
 ) extends AutoCloseable:
   private val MaximumTransactionTimeoutMillis = 15 * 60 * 1000
   private val store = DeliveryStore(statePath, journalCompactionBytes)
-  private val partitionLocks = ConcurrentHashMap[TopicPartition, Object]()
+  private val partitionLocks = ConcurrentHashMap[TopicPartition, IoLock]()
   private val inFlightTransactionalAppends = mutable.HashMap.empty[String, Int]
   private val closed = AtomicBoolean(false)
   private var checkpoint: CoordinatorCheckpoint = CoordinatorCheckpoint.Local
@@ -53,26 +55,26 @@ final class DeliveryCoordinator(
   private[cascade] def stagedImages: (DeliveryImage, DeliveryImage) = current -> acknowledgedImage
 
   /** Resolve the newest distributed image only after this service's mutation lock is held. */
-  private[cascade] def installLatestImage(resolve: () => DeliveryImage): Unit = stateLock.synchronized {
+  private[cascade] def installLatestImage(resolve: () => DeliveryImage): Unit = stateLock.exclusive {
     installCommittedImage(resolve())
   }
 
-  def snapshotBytes: Array[Byte] = stateLock.synchronized(DeliveryCodec.encode(current))
+  def snapshotBytes: Array[Byte] = stateLock.exclusive(DeliveryCodec.encode(current))
 
-  def installSnapshot(bytes: Vector[Byte]): Unit = stateLock.synchronized {
+  def installSnapshot(bytes: Vector[Byte]): Unit = stateLock.exclusive {
     val image = if bytes.isEmpty then DeliveryImage.Empty else DeliveryCodec.decode(bytes.toArray)
     installCommittedImage(image)
   }
 
-  private[cascade] def installCommittedImage(image: DeliveryImage): Unit = stateLock.synchronized {
+  private[cascade] def installCommittedImage(image: DeliveryImage): Unit = stateLock.exclusive {
     store.install(image)
     current = image
     acknowledgedImage = image
     acknowledged = DeliveryReadView.from(image)
-    stateLock.notifyAll()
+    stateLock.signalChange()
   }
 
-  def attachCheckpoint(value: CoordinatorCheckpoint): Unit = stateLock.synchronized {
+  def attachCheckpoint(value: CoordinatorCheckpoint): Unit = stateLock.exclusive {
     checkpoint = value
   }
 
@@ -83,7 +85,7 @@ final class DeliveryCoordinator(
       transactionalId: Option[String],
       timeoutMillis: Int,
       expectedProducer: Option[(Long, Short)]
-  ): InitProducerIdResult = stateLock.synchronized {
+  ): InitProducerIdResult = stateLock.exclusive {
     transactionalId.foreach(awaitTransactionalAppends)
     expireTransactionsLocked(System.currentTimeMillis())
     if transactionalId.exists(_.isEmpty) then
@@ -153,7 +155,7 @@ final class DeliveryCoordinator(
       producerId: Long,
       producerEpoch: Short,
       partitions: Vector[TopicPartition]
-  ): Short = stateLock.synchronized {
+  ): Short = stateLock.exclusive {
     awaitTransactionalAppends(transactionalId)
     expireTransactionsLocked(System.currentTimeMillis())
     validateProducer(transactionalId, producerId, producerEpoch) match
@@ -193,7 +195,7 @@ final class DeliveryCoordinator(
       producerId: Long,
       producerEpoch: Short,
       partitions: Vector[TopicPartition]
-  ): Vector[(TopicPartition, Short)] = stateLock.synchronized {
+  ): Vector[(TopicPartition, Short)] = stateLock.exclusive {
     awaitTransactionalAppends(transactionalId)
     expireTransactionsLocked(System.currentTimeMillis())
     activeFor(transactionalId, producerId, producerEpoch) match
@@ -205,7 +207,7 @@ final class DeliveryCoordinator(
         }
   }
 
-  def addOffsets(transactionalId: String, producerId: Long, producerEpoch: Short, groupId: String): Short = stateLock.synchronized {
+  def addOffsets(transactionalId: String, producerId: Long, producerEpoch: Short, groupId: String): Short = stateLock.exclusive {
     awaitTransactionalAppends(transactionalId)
     expireTransactionsLocked(System.currentTimeMillis())
     activeFor(transactionalId, producerId, producerEpoch) match
@@ -224,7 +226,7 @@ final class DeliveryCoordinator(
       groupId: String,
       offsets: Vector[PendingOffset],
       protocolVersion: Short = TransactionProtocol.Version1
-  ): Short = stateLock.synchronized {
+  ): Short = stateLock.exclusive {
     awaitTransactionalAppends(transactionalId)
     expireTransactionsLocked(System.currentTimeMillis())
     if groupId.isEmpty then return Errors.InvalidGroupId
@@ -275,7 +277,7 @@ final class DeliveryCoordinator(
       producerEpoch: Short,
       committed: Boolean,
       protocolVersion: Short
-  ): EndTransactionResult = stateLock.synchronized {
+  ): EndTransactionResult = stateLock.exclusive {
     awaitTransactionalAppends(transactionalId)
     expireTransactionsLocked(System.currentTimeMillis())
     if !TransactionProtocol.supported(protocolVersion) then
@@ -346,8 +348,8 @@ final class DeliveryCoordinator(
       transactionProtocolVersion: Short = TransactionProtocol.Version1
   ): DeliveryAppendResult =
     val topicPartition = TopicPartition(topic, partition)
-    val lock = partitionLocks.computeIfAbsent(topicPartition, _ => Object())
-    lock.synchronized {
+    val lock = partitionLocks.computeIfAbsent(topicPartition, _ => IoLock())
+    lock.exclusive {
       val log = registry.partition(topic, partition)
       if log.isEmpty then return DeliveryAppendResult(Errors.UnknownTopicOrPartition, -1L)
       val batches =
@@ -364,7 +366,7 @@ final class DeliveryCoordinator(
         else fromReplication(replication.append(topic, partition, records, acknowledgements, timeoutMillis))
       else
         val span = batches.last.lastOffset - batches.head.baseOffset
-        val validation = stateLock.synchronized {
+        val validation = stateLock.exclusive {
           expireTransactionsLocked(System.currentTimeMillis())
           validateBatchSequence(
             transactionalId,
@@ -383,7 +385,7 @@ final class DeliveryCoordinator(
         }
         validation match
           case Left(result) if result.errorCode == Errors.None && transactionalId.nonEmpty =>
-            val committed = stateLock.synchronized {
+            val committed = stateLock.exclusive {
               recordTransactionalRange(
                 transactionalId.get,
                 topicPartition,
@@ -403,7 +405,7 @@ final class DeliveryCoordinator(
                     s"transactional append offset changed after reservation: reserved=${reserved.firstOffset}, appended=${appended.baseOffset}"
                   )
                 else if appended.baseOffset >= 0L then
-                  coordinatorCommitted = stateLock.synchronized {
+                  coordinatorCommitted = stateLock.exclusive {
                     recordTransactionalRange(
                       reserved.transactionalId,
                       reserved.topicPartition,
@@ -655,15 +657,15 @@ final class DeliveryCoordinator(
         if next == active then true
         else replaceActive(next)
 
-  private def finishTransactionalAppend(transactionalId: String): Unit = stateLock.synchronized {
+  private def finishTransactionalAppend(transactionalId: String): Unit = stateLock.exclusive {
     val remaining = inFlightTransactionalAppends.getOrElse(transactionalId, 0) - 1
     if remaining <= 0 then inFlightTransactionalAppends.remove(transactionalId): Unit
     else inFlightTransactionalAppends.update(transactionalId, remaining)
-    stateLock.notifyAll()
+    stateLock.signalChange()
   }
 
   private def awaitTransactionalAppends(transactionalId: String): Unit =
-    while inFlightTransactionalAppends.getOrElse(transactionalId, 0) > 0 do stateLock.wait()
+    while inFlightTransactionalAppends.getOrElse(transactionalId, 0) > 0 do stateLock.awaitChange()
 
   private def validateProducer(transactionalId: String, producerId: Long, producerEpoch: Short): Short =
     current.producerById.get(producerId) match
@@ -714,7 +716,7 @@ final class DeliveryCoordinator(
   private def fromReplication(result: ReplicatedAppendResult): DeliveryAppendResult =
     DeliveryAppendResult(result.errorCode, result.baseOffset)
 
-  def expireNow(): Unit = stateLock.synchronized {
+  def expireNow(): Unit = stateLock.exclusive {
     expireTransactionsLocked(System.currentTimeMillis())
   }
 
@@ -786,7 +788,7 @@ final class DeliveryCoordinator(
       )
     }
 
-  private def replayCommittedOffsets(): Unit = stateLock.synchronized {
+  private def replayCommittedOffsets(): Unit = stateLock.exclusive {
     val pending = current.completedTransactions.filter(transaction => transaction.committed && !transaction.offsetsApplied)
     if pending.nonEmpty then
       pending.foreach(transaction => applyOffsets(transaction.pendingOffsets))
@@ -811,7 +813,7 @@ final class DeliveryCoordinator(
       )
     )
 
-  private def recoverActiveRanges(): Unit = stateLock.synchronized {
+  private def recoverActiveRanges(): Unit = stateLock.exclusive {
     val covered = current.completedTransactions.flatMap(_.ranges).toSet
     val recovered = current.activeTransactions.map { active =>
       val discovered = active.partitions.flatMap { topicPartition =>

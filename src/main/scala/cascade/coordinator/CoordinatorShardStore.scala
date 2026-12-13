@@ -1,5 +1,7 @@
 package cascade.coordinator
 
+import cascade.concurrent.IoLock
+
 import cascade.cluster.CoordinatorMetadata
 import cascade.protocol.Errors
 import java.nio.file.{Files, Path}
@@ -30,6 +32,7 @@ final class CoordinatorShardStore(
     compactionBytes: Long = Long.MaxValue
 ) extends AutoCloseable:
   require(compactionBytes >= 1024L, "coordinator shard compaction threshold must be at least 1 KiB")
+  private val stateLock = IoLock()
   private val root = directory.toAbsolutePath.normalize()
   Files.createDirectories(root)
   private val journals = mutable.HashMap.empty[Int, CoordinatorShardJournal]
@@ -50,10 +53,10 @@ final class CoordinatorShardStore(
   private var conflictCount = 0L
   recover()
 
-  def metadata: CoordinatorMetadata = synchronized(state)
+  def metadata: CoordinatorMetadata = stateLock.exclusive(state)
 
   /** Advances a checkpoint baseline without overwriting any shard already newer in its independent journal. */
-  def installBaseline(metadata: CoordinatorMetadata): Unit = synchronized {
+  def installBaseline(metadata: CoordinatorMetadata): Unit = stateLock.exclusive {
     val equalVersionConflict = Vector.tabulate(CoordinatorShard.Count)(identity).exists { shard =>
       metadata.shardVersion(shard) == state.shardVersion(shard) && metadata.shardPayloads(shard) != state.shardPayloads(shard)
     }
@@ -66,7 +69,7 @@ final class CoordinatorShardStore(
       throw IllegalArgumentException("coordinator baseline crosses independently committed shard versions")
   }
 
-  def prepare(transactionId: CoordinatorTransactionId, delta: CoordinatorDelta, expectedTerm: Long): Short = synchronized {
+  def prepare(transactionId: CoordinatorTransactionId, delta: CoordinatorDelta, expectedTerm: Long): Short = stateLock.exclusive {
     pending.get(transactionId) match
       case Some(existing) if existing != delta => Errors.InvalidRequest
       case Some(existing) =>
@@ -87,7 +90,7 @@ final class CoordinatorShardStore(
         Errors.None
   }
 
-  def decide(transactionId: CoordinatorTransactionId): Short = synchronized {
+  def decide(transactionId: CoordinatorTransactionId): Short = stateLock.exclusive {
     pending.get(transactionId) match
       case None => Errors.CoordinatorLoadInProgress
       case Some(delta) =>
@@ -98,7 +101,7 @@ final class CoordinatorShardStore(
         Errors.None
   }
 
-  def commitDecision(transactionId: CoordinatorTransactionId, certificate: CoordinatorDecisionCertificate): Short = synchronized {
+  def commitDecision(transactionId: CoordinatorTransactionId, certificate: CoordinatorDecisionCertificate): Short = stateLock.exclusive {
     pending.get(transactionId) match
       case None => Errors.CoordinatorLoadInProgress
       case Some(_) if !votes(transactionId) => Errors.InvalidRequest
@@ -120,7 +123,7 @@ final class CoordinatorShardStore(
       transactionId: CoordinatorTransactionId,
       delta: CoordinatorDelta,
       certificate: CoordinatorDecisionCertificate
-  ): Short = synchronized {
+  ): Short = stateLock.exclusive {
     pending.get(transactionId) match
       case Some(existing) if existing != delta => Errors.InvalidRequest
       case None if CoordinatorShardState.includes(state, delta) =>
@@ -149,7 +152,7 @@ final class CoordinatorShardStore(
         Errors.None
   }
 
-  def finalizeTransaction(transactionId: CoordinatorTransactionId): Either[Short, CoordinatorMetadata] = synchronized {
+  def finalizeTransaction(transactionId: CoordinatorTransactionId): Either[Short, CoordinatorMetadata] = stateLock.exclusive {
     pending.get(transactionId) match
       case None => Left(Errors.CoordinatorLoadInProgress)
       case Some(_) if !certificates.contains(transactionId) => Left(Errors.InvalidRequest)
@@ -175,7 +178,7 @@ final class CoordinatorShardStore(
             Right(next)
   }
 
-  def abort(transactionId: CoordinatorTransactionId): Unit = synchronized {
+  def abort(transactionId: CoordinatorTransactionId): Unit = stateLock.exclusive {
     pending.remove(transactionId).foreach { delta =>
       appendAll(delta, CoordinatorQuorumRecord.marker(transactionId, CoordinatorQuorumPhase.Abort))
       votes -= transactionId
@@ -191,7 +194,7 @@ final class CoordinatorShardStore(
     }
   }
 
-  def transactionStatus(transactionId: CoordinatorTransactionId): CoordinatorDecisionQueryResult = synchronized {
+  def transactionStatus(transactionId: CoordinatorTransactionId): CoordinatorDecisionQueryResult = stateLock.exclusive {
     val status = terminal.getOrElse(
       transactionId,
       if certificates.contains(transactionId) then CoordinatorTransactionStatus.Committed
@@ -202,7 +205,7 @@ final class CoordinatorShardStore(
     CoordinatorDecisionQueryResult(Errors.None, status, certificates.get(transactionId))
   }
 
-  def recoveryCandidates: Vector[CoordinatorRecoveryCandidate] = synchronized {
+  def recoveryCandidates: Vector[CoordinatorRecoveryCandidate] = stateLock.exclusive {
     pending.toVector.sortBy(entry => (entry._1.high, entry._1.low)).map { case (transactionId, delta) =>
       val status = if certificates.contains(transactionId) then CoordinatorTransactionStatus.Committed
       else if votes(transactionId) then CoordinatorTransactionStatus.Voted
@@ -217,7 +220,7 @@ final class CoordinatorShardStore(
     }
   }
 
-  def snapshot: CoordinatorShardStoreSnapshot = synchronized {
+  def snapshot: CoordinatorShardStoreSnapshot = stateLock.exclusive {
     val journal = journals.valuesIterator.map(_.snapshot).toVector
     CoordinatorShardStoreSnapshot(
       preparedCount,
@@ -237,7 +240,7 @@ final class CoordinatorShardStore(
     )
   }
 
-  override def close(): Unit = synchronized {
+  override def close(): Unit = stateLock.exclusive {
     journals.values.foreach(_.close())
     journals.clear()
   }
@@ -295,7 +298,7 @@ final class CoordinatorShardStore(
       }
     }
 
-  private def recover(): Unit = synchronized {
+  private def recover(): Unit = stateLock.exclusive {
     val stream = Files.list(root)
     val paths = try stream.iterator().asScala.filter { path =>
       Files.isRegularFile(path) && path.getFileName.toString.matches("shard-[0-9]{3}\\.log")
