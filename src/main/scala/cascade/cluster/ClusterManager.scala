@@ -1447,7 +1447,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
         val next = current.copy(
           version = Math.addExact(current.version, 1L),
           controllerTerm = currentTerm,
-          coordinator = merged.metadata
+          coordinator = MetadataDelta.forVoters(current, merged.metadata)
         )
         val committed = propose(next)
         merged.accepted.map { accepted =>

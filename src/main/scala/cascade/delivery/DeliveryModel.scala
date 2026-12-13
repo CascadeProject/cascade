@@ -111,10 +111,19 @@ object DeliveryCodec:
   def encode(image: DeliveryImage): Array[Byte] =
     val writer = ByteWriter()
     writer.writeInt(Magic).writeShort(CurrentFormat)
-    writeBody(writer, image)
+    writeBody(writer, image, legacy = false)
     writer.result()
 
-  private def writeBody(writer: ByteWriter, image: DeliveryImage): Unit =
+  /** Format 9–11 voters fingerprint the unversioned delivery image, including empty images. */
+  private[cascade] def encodeLegacy(image: DeliveryImage): Array[Byte] =
+    require(image.activeTransactions.forall(_.protocolVersion == TransactionProtocol.Version1) &&
+      image.completedTransactions.forall(t => t.protocolVersion == TransactionProtocol.Version1 &&
+        t.resultingProducerId == -1L && t.resultingProducerEpoch == -1), "legacy delivery image cannot represent transaction v2")
+    val writer = ByteWriter()
+    writeBody(writer, image, legacy = true)
+    writer.result()
+
+  private def writeBody(writer: ByteWriter, image: DeliveryImage, legacy: Boolean): Unit =
     writer.writeLong(image.version).writeLong(image.nextProducerId)
     writer.writeArray(image.producers) { producer =>
       writer.writeLong(producer.producerId)
@@ -122,8 +131,8 @@ object DeliveryCodec:
       writer.writeNullableString(producer.transactionalId)
       writer.writeInt(producer.transactionTimeoutMillis): Unit
     }
-    writer.writeArray(image.activeTransactions)(writeActive(writer, _))
-    writer.writeArray(image.completedTransactions)(writeCompleted(writer, _)): Unit
+    writer.writeArray(image.activeTransactions)(writeActive(writer, _, legacy))
+    writer.writeArray(image.completedTransactions)(writeCompleted(writer, _, legacy)): Unit
 
   def decode(bytes: Array[Byte]): DeliveryImage =
     val probe = ByteCursor(bytes)
@@ -174,7 +183,7 @@ object DeliveryCodec:
       cursor.readNullableString()
     )
 
-  private def writeActive(writer: ByteWriter, value: ActiveTransaction): Unit =
+  private def writeActive(writer: ByteWriter, value: ActiveTransaction, legacy: Boolean): Unit =
     writer.writeString(value.transactionalId)
     writer.writeLong(value.producerId)
     writer.writeShort(value.producerEpoch)
@@ -184,7 +193,7 @@ object DeliveryCodec:
     writer.writeArray(value.ranges)(writeRange(writer, _))
     writer.writeArray(value.groups)(writer.writeString)
     writer.writeArray(value.pendingOffsets)(writeOffset(writer, _))
-    writer.writeShort(value.protocolVersion): Unit
+    if !legacy then writer.writeShort(value.protocolVersion): Unit
 
   private def readActive(cursor: ByteCursor, format: Short): ActiveTransaction =
     ActiveTransaction(
@@ -200,7 +209,7 @@ object DeliveryCodec:
       if format >= 2 then cursor.readShort() else TransactionProtocol.Version1
     )
 
-  private def writeCompleted(writer: ByteWriter, value: CompletedTransaction): Unit =
+  private def writeCompleted(writer: ByteWriter, value: CompletedTransaction, legacy: Boolean): Unit =
     writer.writeString(value.transactionalId)
     writer.writeLong(value.producerId)
     writer.writeShort(value.producerEpoch)
@@ -208,9 +217,10 @@ object DeliveryCodec:
     writer.writeBoolean(value.offsetsApplied)
     writer.writeArray(value.ranges)(writeRange(writer, _))
     writer.writeArray(value.pendingOffsets)(writeOffset(writer, _))
-    writer.writeShort(value.protocolVersion)
-    writer.writeLong(value.resultingProducerId)
-    writer.writeShort(value.resultingProducerEpoch): Unit
+    if !legacy then
+      writer.writeShort(value.protocolVersion)
+      writer.writeLong(value.resultingProducerId)
+      writer.writeShort(value.resultingProducerEpoch): Unit
 
   private def readCompleted(cursor: ByteCursor, format: Short): CompletedTransaction =
     CompletedTransaction(

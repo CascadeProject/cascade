@@ -16,11 +16,19 @@ final case class MetadataDelta(baseVersion: Long, baseCoordinatorVersion: Long, 
     else if base.fingerprint != baseFingerprint then Left("metadata delta base fingerprint mismatch")
     else
       CoordinatorShardState.merge(base.coordinator, change, base.controllerTerm).flatMap { coordinator =>
-        try Right(base.copy(version = Math.addExact(baseVersion, 1L), coordinator = coordinator))
+        try Right(base.copy(version = Math.addExact(baseVersion, 1L), coordinator = MetadataDelta.forVoters(base, coordinator)))
         catch case NonFatal(error) => Left(error.getMessage)
       }
 
 object MetadataDelta:
+  /** The next delta hashes the exact bytes reconstructed by the preceding voters. */
+  private[cluster] def forVoters(base: ClusterMetadata, next: CoordinatorMetadata): CoordinatorMetadata =
+    if base.featureLevels.contains(ClusterFeature.IndependentCoordinator) then next
+    else next.copy(
+      groupState = cascade.group.GroupCodec.encode(next.groupImage, legacy = true).toVector,
+      deliveryState = cascade.delivery.DeliveryCodec.encodeLegacy(next.deliveryImage).toVector
+    )
+
   def enabled(metadata: ClusterMetadata): Boolean =
     metadata.featureLevels.getOrElse(ClusterFeature.IncrementalCoordinator, 0.toShort) >= 1 &&
       metadata.featureLevels.getOrElse(ClusterFeature.CoordinatorDeltas, 0.toShort) >= 1

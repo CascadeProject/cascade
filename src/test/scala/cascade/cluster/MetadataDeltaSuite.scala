@@ -18,6 +18,26 @@ object MetadataDeltaFixture:
 final class MetadataDeltaSuite extends FunSuite:
   import MetadataDeltaFixture.*
 
+  test("format 10 and 11 replay keep the historical delivery bytes across consecutive deltas") {
+    for features <- Vector(base.featureLevels, base.featureLevels.updated(ClusterFeature.ShardObjectStorage, 1.toShort)) do
+      val initial = base.copy(featureLevels = features)
+      val (_, first) = update(initial)
+      // The pinned predecessors wrote two longs and three empty arrays, without a format header.
+      val bytes = cascade.protocol.ByteWriter().writeLong(1L).writeLong(1L).writeInt(0).writeInt(0).writeInt(0).result().toVector
+      assertEquals(first.coordinator.deliveryState, bytes)
+      val legacy = first.copy(coordinator = first.coordinator.copy(deliveryState = bytes))
+      val (following, expected) = update(legacy, offset = 2L)
+      assertEquals(following.applyTo(first), Right(expected))
+      assert(following.copy(baseFingerprint = Vector.fill(32)(0.toByte)).applyTo(first).isLeft)
+  }
+
+  test("independent coordinator images retain versioned transaction bytes") {
+    val active = base.copy(featureLevels = base.featureLevels.updated(ClusterFeature.IndependentCoordinator, 1.toShort))
+    val (_, next) = update(active)
+    assertEquals(next.coordinator.deliveryState,
+      cascade.delivery.DeliveryCodec.encode(cascade.delivery.DeliveryImage.Empty.copy(version = 1L)).toVector)
+  }
+
   test("coordinator-only deltas preserve cluster structure and exact shard versions") {
     val (delta, next) = update(base)
     assertEquals(MetadataDelta.between(base, next), Some(delta))

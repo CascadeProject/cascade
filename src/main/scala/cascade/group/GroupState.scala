@@ -48,8 +48,8 @@ private[cascade] object GroupImage:
 private[cascade] object GroupCodec:
   private val FormatVersion: Short = 3
 
-  def encode(image: GroupImage): Array[Byte] =
-    val format: Short = if image.consumerGroups.isEmpty then 1 else FormatVersion
+  def encode(image: GroupImage, legacy: Boolean = false): Array[Byte] =
+    val format: Short = if image.consumerGroups.isEmpty then 1 else if legacy then 2 else FormatVersion
     val writer = ByteWriter().writeShort(format).writeLong(image.version)
     writer.writeArray(image.groups) { group =>
       writer.writeString(group.groupId)
@@ -101,15 +101,19 @@ private[cascade] object GroupCodec:
             writer.writeUuid(topic.topicId.mostSignificantBits, topic.topicId.leastSignificantBits)
             writer.writeArray(topic.partitions)(writer.writeInt): Unit
           }: Unit
-          writer.writeNullableString(member.subscribedTopicRegex)
-          writer.writeString(member.clientId)
-          writer.writeString(member.clientHost)
-          writer.writeArray(member.targetAssignment) { topic =>
-            writer.writeUuid(topic.topicId.mostSignificantBits, topic.topicId.leastSignificantBits)
-            writer.writeArray(topic.partitions)(writer.writeInt): Unit
-          }: Unit
+          if format >= 3 then
+            writer.writeNullableString(member.subscribedTopicRegex)
+            writer.writeString(member.clientId)
+            writer.writeString(member.clientHost)
+            writer.writeArray(member.targetAssignment) { topic =>
+              writer.writeUuid(topic.topicId.mostSignificantBits, topic.topicId.leastSignificantBits)
+              writer.writeArray(topic.partitions)(writer.writeInt): Unit
+            }: Unit
+          else require(member.subscribedTopicRegex.isEmpty && member.clientId.isEmpty && member.clientHost.isEmpty &&
+            member.targetAssignment == member.assignment, "legacy group member cannot represent current assignment state")
         }: Unit
-        writer.writeInt(group.assignmentEpoch)
+        if format >= 3 then writer.writeInt(group.assignmentEpoch): Unit
+        else require(group.assignmentEpoch == group.groupEpoch, "legacy group cannot represent a separate assignment epoch")
       }
     writer.result()
 
