@@ -1,5 +1,7 @@
 package cascade.cluster
 
+import cascade.concurrent.IoLock
+
 import cascade.broker.BrokerConfig
 import cascade.protocol.{ByteCursor, ByteWriter, Errors}
 import cascade.storage.{
@@ -41,7 +43,7 @@ final class ReplicationManager(
       PartitionCleanupCoordinator,
       AutoCloseable:
   private val executor: ExecutorService = Executors.newVirtualThreadPerTaskExecutor()
-  private val partitionLocks = ConcurrentHashMap[String, Object]()
+  private val partitionLocks = ConcurrentHashMap[String, IoLock]()
   private val recoveries = ConcurrentHashMap[String, ConcurrentHashMap[Int, Int]]()
   private val closed = AtomicBoolean(false)
 
@@ -67,8 +69,8 @@ final class ReplicationManager(
         case Some(metadata) if metadata.leaderId != config.nodeId =>
           ReplicatedAppendResult(Errors.NotLeaderOrFollower, -1L)
         case Some(metadata) =>
-          val lock = partitionLocks.computeIfAbsent(s"$topic-$partition", _ => Object())
-          lock.synchronized {
+          val lock = partitionLocks.computeIfAbsent(partitionKey(topic, partition), _ => IoLock())
+          lock.exclusive {
             if Option(recoveries.get(partitionKey(topic, partition))).exists(!_.isEmpty) then
               ReplicatedAppendResult(Errors.ReplicaNotAvailable, -1L)
             else appendAsLeader(topic, partition, records, acknowledgements, timeoutMillis, metadata)
@@ -87,7 +89,7 @@ final class ReplicationManager(
       timeoutMillis: Int
   ): Short =
     val key = partitionKey(topic, partition)
-    val lock = partitionLocks.computeIfAbsent(key, _ => Object())
+    val lock = partitionLocks.computeIfAbsent(key, _ => IoLock())
     recoveryAccess(topic, partition, followerId, leaderEpoch) match
       case denied if denied != Errors.None => denied
       case _ =>
@@ -98,7 +100,7 @@ final class ReplicationManager(
             try
               // Copy the bulk of the committed log while Produce continues through the existing ISR.
               copyCommittedLog(topic, partition, leaderEpoch, follower, log, timeoutMillis)
-              lock.synchronized {
+              lock.exclusive {
                 recoveryAccess(topic, partition, followerId, leaderEpoch) match
                   case denied if denied != Errors.None => denied
                   case _ =>
@@ -123,8 +125,8 @@ final class ReplicationManager(
       admitted: Boolean
   ): Short =
     val key = partitionKey(topic, partition)
-    val lock = partitionLocks.computeIfAbsent(key, _ => Object())
-    lock.synchronized {
+    val lock = partitionLocks.computeIfAbsent(key, _ => IoLock())
+    lock.exclusive {
       Option(recoveries.get(key)).flatMap(sessions => Option(sessions.get(followerId))) match
         case None => Errors.None
         case Some(epoch) if epoch != leaderEpoch => Errors.InvalidRequest
@@ -176,8 +178,8 @@ final class ReplicationManager(
       cluster.partition(topic, partition) match
         case Some(metadata) if metadata.replicas.contains(config.nodeId) =>
           val key = partitionKey(topic, partition)
-          val lock = partitionLocks.computeIfAbsent(key, _ => Object())
-          lock.synchronized {
+          val lock = partitionLocks.computeIfAbsent(key, _ => IoLock())
+          lock.exclusive {
             if metadata.leaderId == config.nodeId && metadata.inSyncReplicas.contains(config.nodeId) &&
                 !Option(recoveries.get(key)).exists(!_.isEmpty)
             then
@@ -418,8 +420,8 @@ final class ReplicationManager(
         registry.partition(request.topic, request.partition) match
           case None => Errors.UnknownTopicOrPartition
           case Some(log) =>
-            val lock = partitionLocks.computeIfAbsent(partitionKey(request.topic, request.partition), _ => Object())
-            lock.synchronized {
+            val lock = partitionLocks.computeIfAbsent(partitionKey(request.topic, request.partition), _ => IoLock())
+            lock.exclusive {
               cleanupAccess(request) match
                 case denied if denied != Errors.None => denied
                 case _ =>

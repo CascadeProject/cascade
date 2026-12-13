@@ -1,5 +1,7 @@
 package cascade.cluster
 
+import cascade.concurrent.IoLock
+
 import cascade.broker.BrokerConfig
 import cascade.coordinator.{CoordinatorDecisionQueryCodec, CoordinatorDelta, CoordinatorDeltaBatcher, CoordinatorDeltaCodec, CoordinatorImageInstaller, CoordinatorKey, CoordinatorPublicationSnapshot, CoordinatorQuorumPhase, CoordinatorQuorumRecord, CoordinatorQuorumRequest, CoordinatorQuorumRequestCodec, CoordinatorQuorumSnapshot, CoordinatorShard, CoordinatorShardQuorum, CoordinatorShardState, CoordinatorShardStore, CoordinatorTransactionStatus}
 import cascade.protocol.{ByteCursor, ByteWriter, Errors}
@@ -66,7 +68,8 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
     config.controllerElectionTimeoutMillis
   )
   private val closed = AtomicBoolean(false)
-  private val metadataMutationLock = Object()
+  private val controllerLock = IoLock()
+  private val metadataMutationLock = IoLock()
   private val peerExecutor: ExecutorService = Executors.newVirtualThreadPerTaskExecutor()
   private val metadataStore =
     Option.when(enabled)(
@@ -148,15 +151,15 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
   }
 
   applyMetadata(current)
-  synchronized(resetElectionDeadlineLocked(System.nanoTime(), initial = true))
+  controllerLock.exclusive(resetElectionDeadlineLocked(System.nanoTime(), initial = true))
 
-  def attachReplicationManager(manager: ReplicationManager): Unit = synchronized {
+  def attachReplicationManager(manager: ReplicationManager): Unit = controllerLock.exclusive {
     if replicationManager != null then throw IllegalStateException("replication manager is already attached")
     replicationManager = manager
   }
 
   def attachCoordinatorInstaller(installer: CoordinatorMetadata => Unit): Unit =
-    val initial = synchronized {
+    val initial = controllerLock.exclusive {
       if coordinatorInstaller != null then throw IllegalStateException("coordinator installer is already attached")
       coordinatorInstaller = CoordinatorImageInstaller { metadata =>
         installer(metadata)
@@ -267,9 +270,9 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
   def metadataVersion: Long = current.version
 
   /** Broker availability remains readable while controller election is in progress. */
-  def unavailableBrokerIds: Set[Int] = synchronized(current.unavailableBrokerIds)
+  def unavailableBrokerIds: Set[Int] = controllerLock.exclusive(current.unavailableBrokerIds)
 
-  def clusterSnapshotPosition: ClusterSnapshotPosition = synchronized {
+  def clusterSnapshotPosition: ClusterSnapshotPosition = controllerLock.exclusive {
     val image = current
     ClusterSnapshotPosition(
       electedControllerId,
@@ -288,7 +291,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
     if supportsFeature(ClusterFeature.IndependentCoordinator) then coordinatorShardQuorum.map(_.metadata).getOrElse(current.coordinator)
     else current.coordinator
 
-  def negotiatedCapabilities: Either[String, NegotiatedCapabilities] = synchronized {
+  def negotiatedCapabilities: Either[String, NegotiatedCapabilities] = controllerLock.exclusive {
     val committedVoterIds = effectiveMembership.voterIds
     NegotiatedCapabilities.across(
       effectiveMembership.voters.map(voter =>
@@ -308,14 +311,14 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
     else
       controllerNode match
         case Some(controller) if controller.id == config.nodeId =>
-          metadataMutationLock.synchronized {
+          metadataMutationLock.exclusive {
             commitCoordinatorOnController(expectedVersion, groupState, deliveryState) == Errors.None
           }
         case Some(controller) => forwardCoordinatorCommit(controller, expectedVersion, groupState, deliveryState)
         case None             => false
 
   def isActiveController: Boolean =
-    !enabled || synchronized {
+    !enabled || controllerLock.exclusive {
       metadataStore.forall(_.isHealthy) && role == ControllerRole.Leader && electedControllerId == config.nodeId && controllerReady && hasQuorumLeaseLocked()
     }
 
@@ -332,7 +335,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
           response.ensureFullyRead()
           // The quorum replication usually installed this write before its coordinator reply arrived.
           // Refresh after rejection or when this owner missed replication; never infer success from local state alone.
-          def includesAcknowledgedWrite: Boolean = synchronized {
+          def includesAcknowledgedWrite: Boolean = controllerLock.exclusive {
             current.controllerTerm == delta.controllerTerm && CoordinatorShardState.includes(current.coordinator, delta)
           }
           val alreadyReplicated = accepted && includesAcknowledgedWrite
@@ -342,7 +345,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
       case None => false
 
   def isBrokerFenced: Boolean =
-    enabled && synchronized {
+    enabled && controllerLock.exclusive {
       if metadataStore.exists(!_.isHealthy) then true
       else
         val now = System.nanoTime()
@@ -361,7 +364,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
   def partition(topic: String, partition: Int): Option[PartitionMetadata] =
     this.topic(topic).flatMap(_.partitions.lift(partition))
 
-  def validateTopic(name: String, partitions: Int, replicationFactor: Int): ClusterCreateResult = synchronized {
+  def validateTopic(name: String, partitions: Int, replicationFactor: Int): ClusterCreateResult = controllerLock.exclusive {
     if !registry.validateTopicName(name) then ClusterCreateResult(Errors.InvalidTopic, Some("invalid topic name"))
     else if partitions <= 0 then ClusterCreateResult(Errors.InvalidPartitions, Some("partition count must be positive"))
     else if replicationFactor <= 0 || replicationFactor > clusterNodes.size then
@@ -379,13 +382,13 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
     else
       controllerNode match
         case Some(controller) if controller.id == config.nodeId =>
-          metadataMutationLock.synchronized(createOnController(name, partitions, replicationFactor))
+          metadataMutationLock.exclusive(createOnController(name, partitions, replicationFactor))
         case Some(controller) => forwardCreateTopic(controller, name, partitions, replicationFactor)
         case None => ClusterCreateResult(Errors.CoordinatorNotAvailable, Some("controller election is in progress"))
 
   def alterPartitionReassignments(
       requests: Vector[PartitionReassignmentRequest]
-  ): AlterReassignmentsResult = metadataMutationLock.synchronized {
+  ): AlterReassignmentsResult = metadataMutationLock.exclusive {
     if !enabled then
       AlterReassignmentsResult(
         Errors.InvalidRequest,
@@ -399,7 +402,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
 
   def listPartitionReassignments(
       requested: Option[Set[(String, Int)]]
-  ): ListReassignmentsResult = synchronized {
+  ): ListReassignmentsResult = controllerLock.exclusive {
     if !enabled then ListReassignmentsResult(Errors.None, None, Vector.empty)
     else if !isActiveController then
       ListReassignmentsResult(Errors.NotController, Some("request must be sent to the active controller"), Vector.empty)
@@ -425,7 +428,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
     else
       controllerNode match
         case Some(controller) if controller.id == config.nodeId =>
-          metadataMutationLock.synchronized(addVoterOnController(voter))
+          metadataMutationLock.exclusive(addVoterOnController(voter))
         case Some(controller) => forwardAddVoter(controller, voter)
         case None => MembershipChangeResult(Errors.NotController, Some("controller election is in progress"))
 
@@ -434,7 +437,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
     else
       controllerNode match
         case Some(controller) if controller.id == config.nodeId =>
-          metadataMutationLock.synchronized(removeVoterOnController(nodeId, directoryId))
+          metadataMutationLock.exclusive(removeVoterOnController(nodeId, directoryId))
         case Some(controller) => forwardRemoveVoter(controller, nodeId, directoryId)
         case None => MembershipChangeResult(Errors.NotController, Some("controller election is in progress"))
 
@@ -446,7 +449,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
     else
       controllerNode match
         case Some(controller) if controller.id == config.nodeId =>
-          metadataMutationLock.synchronized(alterTopicLifecycleOnController(topic, policy))
+          metadataMutationLock.exclusive(alterTopicLifecycleOnController(topic, policy))
         case Some(controller) => forwardAlterTopicLifecycle(controller, topic, policy)
         case None => TopicConfigResult(Errors.NotController, Some("controller election is in progress"))
 
@@ -472,20 +475,20 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
     case InternalApi.AddVoter =>
       val voter = readVoter(cursor)
       cursor.ensureFullyRead()
-      val result = metadataMutationLock.synchronized(addVoterOnController(voter))
+      val result = metadataMutationLock.exclusive(addVoterOnController(voter))
       ByteWriter().writeShort(result.errorCode).writeNullableString(result.message).result()
     case InternalApi.RemoveVoter =>
       val nodeId = cursor.readInt()
       val directoryId = VoterDirectoryId(cursor.readLong(), cursor.readLong())
       cursor.ensureFullyRead()
-      val result = metadataMutationLock.synchronized(removeVoterOnController(nodeId, directoryId))
+      val result = metadataMutationLock.exclusive(removeVoterOnController(nodeId, directoryId))
       ByteWriter().writeShort(result.errorCode).writeNullableString(result.message).result()
     case InternalApi.CoordinatorCommit =>
       val expectedVersion = cursor.readLong()
       val groupState = cursor.readByteArray().toVector
       val deliveryState = cursor.readByteArray().toVector
       cursor.ensureFullyRead()
-      val error = metadataMutationLock.synchronized {
+      val error = metadataMutationLock.exclusive {
         commitCoordinatorOnController(expectedVersion, groupState, deliveryState)
       }
       ByteWriter().writeShort(error).result()
@@ -541,18 +544,18 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
       val replicationFactor = cursor.readInt()
       cursor.ensureFullyRead()
       val result =
-        if isActiveController then metadataMutationLock.synchronized(createOnController(name, partitions, replicationFactor))
+        if isActiveController then metadataMutationLock.exclusive(createOnController(name, partitions, replicationFactor))
         else ClusterCreateResult(Errors.NotController, Some("metadata mutation must be sent to the elected controller"))
       ByteWriter().writeShort(result.errorCode).writeNullableString(result.message).result()
     case InternalApi.AlterTopicConfig =>
       val topic = cursor.readString()
       val policy = TopicLifecyclePolicy(CleanupPolicy.parse(cursor.readString()), cursor.readLong(), cursor.readLong())
       cursor.ensureFullyRead()
-      val result = metadataMutationLock.synchronized(alterTopicLifecycleOnController(topic, policy))
+      val result = metadataMutationLock.exclusive(alterTopicLifecycleOnController(topic, policy))
       ByteWriter().writeShort(result.errorCode).writeNullableString(result.message).result()
     case _ => throw IllegalArgumentException(s"unsupported metadata API: $apiKey")
 
-  private def reserveQuotaOnController(request: ClusterQuotaReservation): cascade.security.ClusterQuotaResult = synchronized {
+  private def reserveQuotaOnController(request: ClusterQuotaReservation): cascade.security.ClusterQuotaResult = controllerLock.exclusive {
     if !supportsFeature(ClusterFeature.DistributedQuotas, 2) then
       cascade.security.ClusterQuotaResult(Errors.UnsupportedVersion, None, currentTerm)
     else if !isActiveController || request.controllerTerm != currentTerm then
@@ -621,7 +624,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
                 current.copy(version = Math.addExact(current.version, 1L), controllerTerm = currentTerm, membership = Some(joint.stabilize))
               )
               if completed then
-                if nodeId == config.nodeId then synchronized(stepDownLocked(currentTerm, None))
+                if nodeId == config.nodeId then controllerLock.exclusive(stepDownLocked(currentTerm, None))
                 MembershipChangeResult(Errors.None, None)
               else MembershipChangeResult(Errors.RequestTimedOut, Some("joint membership committed; stabilization will resume"))
 
@@ -697,10 +700,10 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
         val acknowledged = healthy ++ Option.when(membership.contains(config.nodeId))(config.nodeId)
         val quorumHealthy = membership.hasQuorum(acknowledged)
         if quorumHealthy then
-          synchronized { lastQuorumContactNanos = System.nanoTime() }
+          controllerLock.exclusive { lastQuorumContactNanos = System.nanoTime() }
           if isActiveController then maintainCluster(healthy)
-        else if synchronized(leaseExpired(lastQuorumContactNanos, System.nanoTime())) then
-          synchronized(stepDownLocked(currentTerm, None))
+        else if controllerLock.exclusive(leaseExpired(lastQuorumContactNanos, System.nanoTime())) then
+          controllerLock.exclusive(stepDownLocked(currentTerm, None))
     else if now >= electionDeadlineNanos then
       if effectiveMembership.contains(config.nodeId) then startElection()
       else discoverQuorum()
@@ -714,7 +717,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
       .toVector
       .sortBy(_.id)
     val discovered = targets.exists(synchronizeFrom)
-    synchronized {
+    controllerLock.exclusive {
       if !discovered then
         electedControllerId = -1
         controllerReady = false
@@ -722,7 +725,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
     }
 
   private def startElection(): Unit =
-    val election = synchronized {
+    val election = controllerLock.exclusive {
       if role == ControllerRole.Leader || System.nanoTime() < electionDeadlineNanos then None
       else if !effectiveMembership.contains(config.nodeId) then
         resetElectionDeadlineLocked(System.nanoTime(), initial = false)
@@ -756,7 +759,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
         (responseTerm, granted)
       }
       responses.foreach { case (_, (responseTerm, _)) =>
-        if responseTerm > currentTerm then synchronized(stepDownLocked(responseTerm, None))
+        if responseTerm > currentTerm then controllerLock.exclusive(stepDownLocked(responseTerm, None))
       }
       val votes = responses.collect {
         case (node, (responseTerm, true)) if responseTerm == term => node.id
@@ -765,7 +768,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
     }
 
   private def becomeLeader(term: Long): Unit =
-    val canLead = synchronized {
+    val canLead = controllerLock.exclusive {
       if role != ControllerRole.Candidate || currentTerm != term then false
       else
         role = ControllerRole.Leader
@@ -778,7 +781,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
     }
     if canLead then
       val established =
-        try metadataMutationLock.synchronized {
+        try metadataMutationLock.exclusive {
           val fencedTopics = current.topics.map { topic =>
             topic.copy(partitions = topic.partitions.map { partition =>
               partition.copy(leaderEpoch = Math.addExact(partition.leaderEpoch, 1))
@@ -790,7 +793,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
           case error: Throwable =>
             System.err.println(s"Cascade could not establish controller term $term: ${error.getMessage}")
             false
-      synchronized {
+      controllerLock.exclusive {
         if role == ControllerRole.Leader && currentTerm == term then
           if established then
             quotaLedger.activateTerm(term): Unit
@@ -803,7 +806,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
     val candidateId = cursor.readInt()
     val candidatePosition = MetadataPosition(cursor.readLong(), cursor.readLong())
     cursor.ensureFullyRead()
-    val granted = synchronized {
+    val granted = controllerLock.exclusive {
       val membership = effectiveMembership
       if !membership.contains(config.nodeId) || !membership.contains(candidateId) || term < currentTerm then false
       else
@@ -827,7 +830,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
     val leaderId = cursor.readInt()
     val leaderPosition = MetadataPosition(cursor.readLong(), cursor.readLong())
     cursor.ensureFullyRead()
-    val accepted = synchronized {
+    val accepted = controllerLock.exclusive {
       val accepted = acceptLeaderLocked(term, leaderId)
       if accepted then controllerReady = metadataPosition == leaderPosition
       accepted
@@ -845,7 +848,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
     val version = cursor.readLong()
     val metadataTerm = cursor.readLong()
     cursor.ensureFullyRead()
-    val accepted = synchronized {
+    val accepted = controllerLock.exclusive {
       acceptLeaderLocked(term, leaderId) && metadataTerm == term && version > current.version
     }
     ByteWriter()
@@ -858,7 +861,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
     val leaderId = cursor.readInt()
     val metadata = MetadataCodec.decode(cursor.readByteArray())
     cursor.ensureFullyRead()
-    val accepted = synchronized {
+    val accepted = controllerLock.exclusive {
       if !acceptLeaderLocked(term, leaderId) || metadata.controllerTerm != term then false
       else if metadata.version > current.version then
         commitLocal(metadata)
@@ -889,7 +892,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
     val leaderId = cursor.readInt()
     val delta = MetadataDeltaCodec.decode(cursor.readByteArray())
     cursor.ensureFullyRead()
-    val accepted = synchronized {
+    val accepted = controllerLock.exclusive {
       if !MetadataDelta.enabled(current) || term != delta.change.controllerTerm || !acceptLeaderLocked(term, leaderId) then false
       else if lastMetadataDelta.contains(delta) then
         controllerReady = true
@@ -944,19 +947,19 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
     // A higher term fences immediately, even while a local proposal is awaiting peers.
     responses.foreach { case (_, response) =>
       if response.responseTerm > term then
-        synchronized(stepDownLocked(response.responseTerm, None))
+        controllerLock.exclusive(stepDownLocked(response.responseTerm, None))
     }
     // Followers force a proposal before the leader publishes it locally. Their heartbeat
     // position can legitimately be ahead during that interval; compare only after the
     // proposal settles. A genuinely ahead peer after a failed proposal still fences us.
-    metadataMutationLock.synchronized {
+    metadataMutationLock.exclusive {
       responses.foreach { case (node, response) =>
-        if response.accepted && response.responseTerm == term && synchronized {
+        if response.accepted && response.responseTerm == term && controllerLock.exclusive {
           role == ControllerRole.Leader && currentTerm == term
         }
         then
           val livePosition = metadataPosition
-          if !livePosition.atLeast(response.metadataPosition) then synchronized(stepDownLocked(term, None))
+          if !livePosition.atLeast(response.metadataPosition) then controllerLock.exclusive(stepDownLocked(term, None))
           else if response.metadataPosition == livePosition then
             healthy += node.id
           else if synchronizeNode(node) then healthy += node.id
@@ -969,7 +972,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
     retryPendingRecoveryReleases()
     clusterNodes.foreach { node =>
       val nodeHealthy = node.id == config.nodeId || healthy.contains(node.id)
-      val misses = synchronized {
+      val misses = controllerLock.exclusive {
         val value = if nodeHealthy then 0 else missedHeartbeats.getOrElse(node.id, 0) + 1
         missedHeartbeats.update(node.id, value)
         value
@@ -983,7 +986,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
     }
     finalizeReassignments()
 
-  private def finalizeMembershipChange(): Unit = metadataMutationLock.synchronized {
+  private def finalizeMembershipChange(): Unit = metadataMutationLock.exclusive {
     if !isActiveController then return
     val membership = effectiveMembership
     if membership.isJoint then
@@ -992,7 +995,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
       val completed = propose(
         current.copy(version = Math.addExact(current.version, 1L), controllerTerm = currentTerm, membership = Some(stable))
       )
-      if completed && removingLocalController then synchronized(stepDownLocked(currentTerm, None))
+      if completed && removingLocalController then controllerLock.exclusive(stepDownLocked(currentTerm, None))
   }
 
   private def scheduleNodeRecovery(nodeId: Int): Unit =
@@ -1010,7 +1013,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
           recoveringNodes.remove(nodeId): Unit
           throw error
 
-  private def finalizeReassignments(): Unit = metadataMutationLock.synchronized {
+  private def finalizeReassignments(): Unit = metadataMutationLock.exclusive {
     if !isActiveController then return
     val changedTopics = current.topics.map { topic =>
       topic.copy(partitions = topic.partitions.map { partition =>
@@ -1216,7 +1219,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
       membership = next.membership.orElse(current.membership).orElse(Option.when(enabled)(brokerMembership.effective(current))),
       coordinator = coordinator
     )
-    val leadership = synchronized {
+    val leadership = controllerLock.exclusive {
       Option.when(
         role == ControllerRole.Leader && electedControllerId == config.nodeId && baseCandidate.controllerTerm == currentTerm &&
           baseCandidate.version == current.version + 1L
@@ -1231,7 +1234,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
       val negotiated = NegotiatedCapabilities.across(
         quorum.voters.map(voter =>
           if voter.id == config.nodeId then PeerCapabilities.Current
-          else synchronized(capabilityForLocked(voter.id, committed.voterIds))
+          else controllerLock.exclusive(capabilityForLocked(voter.id, committed.voterIds))
         )
       )
       val candidate = negotiated match
@@ -1258,7 +1261,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
         (responseTerm, accepted)
       }
       prepared.foreach { case (_, (responseTerm, _)) =>
-        if responseTerm > term then synchronized(stepDownLocked(responseTerm, None))
+        if responseTerm > term then controllerLock.exclusive(stepDownLocked(responseTerm, None))
       }
       val preparedPeers = prepared.collect {
         case (node, (responseTerm, true)) if responseTerm == term => node
@@ -1294,7 +1297,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
           (result._1, result._2 == Errors.None)
         }
         committed.foreach { case (_, (responseTerm, _)) =>
-          if responseTerm > term then synchronized(stepDownLocked(responseTerm, None))
+          if responseTerm > term then controllerLock.exclusive(stepDownLocked(responseTerm, None))
         }
         val committedNodeIds = committed.collect {
           case (node, (responseTerm, true)) if responseTerm == term => node.id
@@ -1302,12 +1305,12 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
         val fullVoterBarrierSatisfied =
           !ClusterFeature.requiresFullVoterCommit(current.featureLevels, candidate.featureLevels) ||
             quorum.voterIds.subsetOf(committedNodeIds)
-        if quorum.hasQuorum(committedNodeIds) && fullVoterBarrierSatisfied && synchronized {
+        if quorum.hasQuorum(committedNodeIds) && fullVoterBarrierSatisfied && controllerLock.exclusive {
             role == ControllerRole.Leader && currentTerm == term
           }
         then
           commitLocal(candidate)
-          synchronized { lastQuorumContactNanos = System.nanoTime() }
+          controllerLock.exclusive { lastQuorumContactNanos = System.nanoTime() }
           true
         else false
     }
@@ -1317,7 +1320,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
     nodes.foreach { node =>
       try
         val capabilities = peerClient.capabilities(node, config.peerTimeoutMillis)
-        synchronized(peerCapabilities.update(node.id, capabilities))
+        controllerLock.exclusive(peerCapabilities.update(node.id, capabilities))
       catch case _: Throwable => ()
     }
 
@@ -1341,7 +1344,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
     )
 
 
-  private def commitLocal(metadata: ClusterMetadata): Unit = synchronized {
+  private def commitLocal(metadata: ClusterMetadata): Unit = controllerLock.exclusive {
     metadataStore.foreach(_.commit(metadata))
     lastMetadataDelta = None
     current = metadata
@@ -1352,7 +1355,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
     Option(coordinatorInstaller).foreach(_.offer(metadata.coordinator))
   }
 
-  private def installIndependentCoordinator(metadata: CoordinatorMetadata): Unit = synchronized {
+  private def installIndependentCoordinator(metadata: CoordinatorMetadata): Unit = controllerLock.exclusive {
     CoordinatorShardState.mergeMonotonic(current.coordinator, metadata).foreach { merged =>
       current = current.copy(coordinator = merged)
       Option(coordinatorInstaller).foreach(_.offer(merged))
@@ -1400,11 +1403,11 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
       if error == Errors.None then metadata else throw IllegalStateException(s"coordinator state query failed: $error")
     }.map((node, metadata) => node.id -> metadata).toMap
 
-  private[cascade] def coordinatorStateInstalled(metadata: CoordinatorMetadata): Unit = synchronized {
+  private[cascade] def coordinatorStateInstalled(metadata: CoordinatorMetadata): Unit = controllerLock.exclusive {
     coordinatorShardsInstalled(metadata, Vector.tabulate(CoordinatorShard.Count)(identity))
   }
 
-  private[cascade] def coordinatorShardsInstalled(metadata: CoordinatorMetadata, shards: Iterable[Int]): Unit = synchronized {
+  private[cascade] def coordinatorShardsInstalled(metadata: CoordinatorMetadata, shards: Iterable[Int]): Unit = controllerLock.exclusive {
     shards.foreach { shard =>
       if CoordinatorShard.valid(shard) then
         installedCoordinatorShardVersions = installedCoordinatorShardVersions.updated(
@@ -1437,7 +1440,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
       )
       if propose(next) then Errors.None else Errors.RequestTimedOut
 
-  private def publishCoordinatorBatch(deltas: Vector[CoordinatorDelta]): Vector[Short] = metadataMutationLock.synchronized {
+  private def publishCoordinatorBatch(deltas: Vector[CoordinatorDelta]): Vector[Short] = metadataMutationLock.exclusive {
     if !isActiveController then Vector.fill(deltas.size)(Errors.NotController)
     else if !supportsFeature(ClusterFeature.CoordinatorDeltas) then Vector.fill(deltas.size)(Errors.UnsupportedVersion)
     else
@@ -1511,7 +1514,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
       val leaderId = response.readInt()
       val metadata = MetadataCodec.decode(response.readByteArray())
       response.ensureFullyRead()
-      val accepted = synchronized {
+      val accepted = controllerLock.exclusive {
         if responseTerm < currentTerm || metadata.controllerTerm > responseTerm then false
         else
           if responseTerm > currentTerm then stepDownLocked(responseTerm, Option.when(leaderId >= 0)(leaderId))
@@ -1525,7 +1528,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
     catch case _: Throwable => false
 
   private def synchronizeNode(node: ClusterNode): Boolean =
-    val leadership = synchronized {
+    val leadership = controllerLock.exclusive {
       Option.when(role == ControllerRole.Leader && electedControllerId == config.nodeId && controllerReady) {
         (currentTerm, current)
       }
@@ -1533,7 +1536,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
     leadership.exists { case (term, metadata) =>
       try
         refreshPeerCapabilities(Vector(node))
-        val capability = synchronized(capabilityForLocked(node.id, effectiveMembership.voterIds))
+        val capability = controllerLock.exclusive(capabilityForLocked(node.id, effectiveMembership.voterIds))
         val requiredFormat = MetadataCodec.minimumRequiredFormat(metadata)
         if capability.maxMetadataFormat < requiredFormat || capability.minMetadataFormat > MetadataCodec.CurrentFormat then
           false
@@ -1551,14 +1554,14 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
           val responseTerm = response.readLong()
           val accepted = response.readShort() == Errors.None
           response.ensureFullyRead()
-          if responseTerm > term then synchronized(stepDownLocked(responseTerm, None))
-          accepted && responseTerm == term && synchronized {
+          if responseTerm > term then controllerLock.exclusive(stepDownLocked(responseTerm, None))
+          accepted && responseTerm == term && controllerLock.exclusive {
             role == ControllerRole.Leader && currentTerm == term && current == metadata
           }
       catch case _: Throwable => false
     }
 
-  private def removeFailedNode(nodeId: Int): Unit = metadataMutationLock.synchronized {
+  private def removeFailedNode(nodeId: Int): Unit = metadataMutationLock.exclusive {
     if !isActiveController then return
     val changedTopics = current.topics.map { topic =>
       val changedPartitions = topic.partitions.map { partition =>
@@ -1579,7 +1582,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
       if !propose(next) then System.err.println(s"Cascade could not commit metadata failover for node $nodeId")
   }
 
-  private def markNodeAvailable(nodeId: Int): Unit = metadataMutationLock.synchronized {
+  private def markNodeAvailable(nodeId: Int): Unit = metadataMutationLock.exclusive {
     if isActiveController && current.unavailableBrokerIds.contains(nodeId) then
       val next = current.copy(
         version = Math.addExact(current.version, 1L),
@@ -1590,7 +1593,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
   }
 
   private def recoverNode(nodeId: Int): Unit =
-    val targets = synchronized {
+    val targets = controllerLock.exclusive {
       current.topics.flatMap { topic =>
         topic.partitions.collect {
           case partition
@@ -1603,10 +1606,10 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
     val results = targets.map(target => target -> requestReplicaRecovery(target))
     results.collect { case (target, error) if error != Errors.None => target }.foreach { target =>
       if !releaseReplicaRecovery(target, admitted = false) then
-        synchronized(pendingRecoveryReleases.update(target, false))
+        controllerLock.exclusive(pendingRecoveryReleases.update(target, false))
     }
     val recovered = results.collect { case (target, Errors.None) => target }
-    if recovered.nonEmpty then metadataMutationLock.synchronized {
+    if recovered.nonEmpty then metadataMutationLock.exclusive {
       if !isActiveController then
         recovered.foreach(target => releaseReplicaRecovery(target, admitted = false): Unit)
       else
@@ -1628,28 +1631,28 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
             propose(current.copy(version = Math.addExact(current.version, 1L), topics = changedTopics, controllerTerm = currentTerm))
         recovered.foreach { target =>
           if releaseReplicaRecovery(target, admitted = committed) then
-            synchronized(pendingRecoveryReleases.remove(target): Unit)
-          else synchronized(pendingRecoveryReleases.update(target, committed))
+            controllerLock.exclusive(pendingRecoveryReleases.remove(target): Unit)
+          else controllerLock.exclusive(pendingRecoveryReleases.update(target, committed))
         }
     }
 
-  private def nodeNeedsRecovery(nodeId: Int): Boolean = synchronized {
+  private def nodeNeedsRecovery(nodeId: Int): Boolean = controllerLock.exclusive {
     current.topics.exists(_.partitions.exists { partition =>
       partition.leaderId >= 0 && partition.replicas.contains(nodeId) && !partition.inSyncReplicas.contains(nodeId)
     })
   }
 
   private def retryPendingRecoveryReleases(): Unit =
-    val pending = synchronized(pendingRecoveryReleases.toVector)
+    val pending = controllerLock.exclusive(pendingRecoveryReleases.toVector)
     pending.foreach { case (target, requestedAdmission) =>
-      val stillAdmitted = synchronized {
+      val stillAdmitted = controllerLock.exclusive {
         current.byName.get(target.topic).flatMap(_.partitions.lift(target.partition)).exists { partition =>
           partition.leaderId == target.leaderId && partition.leaderEpoch == target.leaderEpoch &&
           partition.inSyncReplicas.contains(target.followerId)
         }
       }
       if releaseReplicaRecovery(target, admitted = requestedAdmission && stillAdmitted) then
-        synchronized(pendingRecoveryReleases.remove(target): Unit)
+        controllerLock.exclusive(pendingRecoveryReleases.remove(target): Unit)
     }
 
   private def requestReplicaRecovery(target: ReplicaRecoveryTarget): Short =

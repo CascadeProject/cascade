@@ -5,7 +5,6 @@ import cascade.fault.FaultCluster
 import cascade.protocol.{ByteCursor, Errors}
 import java.util.concurrent.{CountDownLatch, Executors, TimeUnit}
 import munit.FunSuite
-import scala.jdk.CollectionConverters.*
 
 final class MetadataHeartbeatPublicationSuite extends FunSuite:
   test("heartbeat reconciliation waits for a follower-first metadata publication to settle") {
@@ -39,10 +38,13 @@ final class MetadataHeartbeatPublicationSuite extends FunSuite:
       )
       assert(persisted.await(5L, TimeUnit.SECONDS), "followers must persist before releasing their acknowledgements")
       assert(aheadHeartbeat.await(5L, TimeUnit.SECONDS), "a heartbeat must observe the unpublished follower position")
-      // Inspect a real contending monitor, not a sleep-based assumption about when it reconciled.
-      def reconciliationBlocked: Boolean = Thread.getAllStackTraces.asScala.exists { case (thread, stack) =>
-        thread.getName == "cascade-cluster-monitor" && thread.getState == Thread.State.BLOCKED &&
-          stack.headOption.exists(_.getMethodName == "sendHeartbeats")
+      // ReentrantLock parks the monitor thread. Check the actual owner as well as the
+      // waiter's stack so an unrelated heartbeat wait cannot satisfy the barrier.
+      val threads = java.lang.management.ManagementFactory.getThreadMXBean
+      def reconciliationBlocked: Boolean = threads.dumpAllThreads(false, true).exists { thread =>
+        thread.getThreadName == "cascade-cluster-monitor" && thread.getThreadState == Thread.State.WAITING &&
+          thread.getLockOwnerName == "cascade-coordinator-publisher" &&
+          thread.getStackTrace.exists(_.getMethodName == "sendHeartbeats")
       }
       val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5L)
       while !reconciliationBlocked && System.nanoTime() < deadline do Thread.sleep(5L)
