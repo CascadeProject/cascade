@@ -12,6 +12,13 @@ import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, NewTopic}
 import org.apache.kafka.common.config.SslConfigs
 
 final class TlsReloadEndToEndSuite extends munit.FunSuite:
+  // The reloader polls continuously. Publish one complete version at a time,
+  // including the deliberately invalid one, so it never observes an empty file.
+  private def replaceStore(source: java.nio.file.Path, target: java.nio.file.Path): Unit =
+    val staged = Files.createTempFile(target.getParent, "next-", ".p12")
+    Files.copy(source, staged, StandardCopyOption.REPLACE_EXISTING)
+    Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING): Unit
+
   test("rotates the broker certificate without dropping established Kafka clients") {
     val root = Files.createTempDirectory("cascade-tls-key-rotation-e2e")
     val first = SecurityTestSupport.createKeyStore(root, "first.p12")
@@ -40,7 +47,7 @@ final class TlsReloadEndToEndSuite extends munit.FunSuite:
       try
         established.listTopics().names().get(10, TimeUnit.SECONDS): Unit
 
-        Files.copy(second, active, StandardCopyOption.REPLACE_EXISTING)
+        replaceStore(second, active)
         eventually(Duration.ofSeconds(10)) {
           broker.metricsSnapshot.tlsReload.generation == 1L
         }
@@ -103,7 +110,7 @@ final class TlsReloadEndToEndSuite extends munit.FunSuite:
         established.listTopics().names().get(10, TimeUnit.SECONDS): Unit
         assertClientRejected(broker.bootstrapServers, first.trustStore, second.keyStores(2), "untrusted-second")
 
-        Files.copy(second.trustStore, activeTrust, StandardCopyOption.REPLACE_EXISTING)
+        replaceStore(second.trustStore, activeTrust)
         eventually(Duration.ofSeconds(10)) {
           broker.metricsSnapshot.tlsReload.generation == 1L
         }
@@ -116,7 +123,8 @@ final class TlsReloadEndToEndSuite extends munit.FunSuite:
         finally rotated.close(Duration.ofSeconds(5))
         assertClientRejected(broker.bootstrapServers, first.trustStore, first.keyStores(2), "stale-first")
 
-        Files.writeString(activeTrust, "invalid trust store", StandardCharsets.UTF_8)
+        val invalid = Files.writeString(root.resolve("invalid.p12"), "invalid trust store", StandardCharsets.UTF_8)
+        replaceStore(invalid, activeTrust)
         eventually(Duration.ofSeconds(10)) {
           !broker.healthSnapshot.ready && broker.metricsSnapshot.tlsReload.failedReloads == 1L
         }
@@ -126,7 +134,7 @@ final class TlsReloadEndToEndSuite extends munit.FunSuite:
         try lastKnownGood.describeCluster().clusterId().get(10, TimeUnit.SECONDS): Unit
         finally lastKnownGood.close(Duration.ofSeconds(5))
 
-        Files.copy(second.trustStore, activeTrust, StandardCopyOption.REPLACE_EXISTING)
+        replaceStore(second.trustStore, activeTrust)
         eventually(Duration.ofSeconds(10)) {
           broker.healthSnapshot.ready
         }
