@@ -26,18 +26,19 @@ final class ReplicatedCleanupIntegrationSuite extends FunSuite:
         admin.createTopics(java.util.List.of(NewTopic(Topic, 1, 3.toShort))).all().get(20, TimeUnit.SECONDS)
         awaitIsr(admin)
         produce(cluster.bootstrapServers, 8)
-        awaitCondition("replica cleanup convergence") {
-          val bases = cluster.directories.map(segmentBases)
-          bases.forall(_.headOption.exists(_ > 0L)) && convergedCleanupProgress(cluster)
+        // Eight individually acknowledged ~770-byte batches each occupy a segment.
+        // With a 1,800-byte budget exactly the final two fit. Earlier generations
+        // may briefly converge while the next one is already being prepared.
+        val retained = Vector(6L, 7L)
+        awaitCondition("all replicas applied the final retention boundary") {
+          cluster.directories.forall(directory => segmentBases(directory) == retained) &&
+            convergedCleanupProgress(cluster, retained.head)
         }
-        val bases = cluster.directories.map(segmentBases)
-        assert(convergedCleanupProgress(cluster))
         cluster.directories.foreach { directory =>
           assert(Files.exists(directory.resolve(Topic).resolve("partition-0").resolve("replicated-cleanup.checkpoint")))
         }
         val startOffset = readStartOffset(cluster.bootstrapServers)
-        assert(startOffset > 0L)
-        assert(startOffset >= bases.head.head)
+        assertEquals(startOffset, retained.head)
       finally admin.close(Duration.ofSeconds(5))
     finally cluster.close()
   }
@@ -156,12 +157,13 @@ final class ReplicatedCleanupIntegrationSuite extends FunSuite:
         .sorted
       finally paths.close()
 
-  private def convergedCleanupProgress(cluster: FaultCluster): Boolean =
+  private def convergedCleanupProgress(cluster: FaultCluster, expected: Long): Boolean =
     val progress = cluster.runningNodeIds.toVector.sorted.flatMap { nodeId =>
       cluster.broker(nodeId).partitionCleanupProgress(Topic, 0)
     }
     val committed = progress.flatMap(_._1)
     progress.size == cluster.runningNodeIds.size && committed.size == progress.size && committed.distinct.size == 1 &&
+      committed.forall(_.plan.deleteBeforeOffset == expected) &&
       progress.forall { case (decision, applied) => decision == applied }
 
   private def awaitIsr(admin: Admin): org.apache.kafka.common.TopicPartitionInfo =
