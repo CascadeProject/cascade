@@ -97,6 +97,7 @@ I qualify the exact image after deleting every local recovery source:
 
 ```powershell
 .\scripts\qualify-off-cluster-restore.ps1 `
+  -PullFixture `
   -BrokerImage miladsade96/cascade:1.17.0 `
   -ExpectedVersion 1.17.0 `
   -Records 250 `

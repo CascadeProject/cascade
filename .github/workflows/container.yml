@@ -191,13 +191,11 @@ jobs:
         shell: pwsh
         run: ./scripts/qualify-java-client-versions.ps1 -BrokerImage cascade:smoke -ExpectedVersion '${{ steps.release.outputs.version }}'
 
-      - name: Pull the pinned external object-store fixture
-        run: docker pull minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
-
       - name: Qualify external object-store restore and measure RPO/RTO
         shell: pwsh
         run: >-
           ./scripts/qualify-off-cluster-restore.ps1
+          -PullFixture
           -BrokerImage cascade:smoke
           -ExpectedVersion '${{ steps.release.outputs.version }}'
           -Records 250

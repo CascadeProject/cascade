@@ -4,7 +4,9 @@ param(
     [string]$ExpectedVersion = '1.17.0',
     [ValidateRange(1, 1000000)][int]$Records = 1000,
     [string]$Report,
-    [string]$MinioImage = 'minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e',
+    # Exact linux/amd64 child of the original minio/minio index sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e.
+    [string]$MinioImage = 'dappros/minio@sha256:a1a8bd4ac40ad7881a245bab97323e18f971e4d4cba2c2007ec1bedd21cbaba2',
+    [switch]$PullFixture,
     [switch]$KeepResources
 )
 
@@ -110,6 +112,7 @@ $imageId = $metadata.Id
 $registryDigest = @($metadata.RepoDigests | Where-Object { $_ -like "*@$imageId" } | Select-Object -First 1)
 if ($registryDigest.Count -eq 0) { $registryDigest = @($metadata.RepoDigests | Select-Object -First 1) }
 
+if ($PullFixture) { Invoke-Docker @('pull', $MinioImage) | Out-Null }
 Invoke-Docker @('image', 'inspect', $MinioImage) | Out-Null
 $runId = [Guid]::NewGuid().ToString('N').Substring(0, 12)
 $prefix = "cascade-dr-$runId"
