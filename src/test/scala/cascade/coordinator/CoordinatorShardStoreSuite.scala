@@ -137,6 +137,29 @@ final class CoordinatorShardStoreSuite extends FunSuite:
     finally store.close()
   }
 
+  test("a checkpoint covering a certified decision releases the shard without advancing it twice") {
+    val directory = Files.createTempDirectory("cascade-checkpoint-finalize")
+    val (_, delta) = groupDelta("covered", 215L, 15L)
+    val id = CoordinatorTransactionId(25L, 42L)
+    val store = CoordinatorShardStore(directory, baseline)
+    try
+      assertEquals(store.prepare(id, delta, 15L), Errors.None)
+      certify(store, id)
+      val checkpoint = CoordinatorShardState.merge(baseline, delta, 15L).toOption.get
+      store.installBaseline(checkpoint)
+      assertEquals(store.finalizeTransaction(id), Right(checkpoint))
+      assertEquals(store.finalizeTransaction(id), Right(checkpoint))
+      assertEquals(store.snapshot.pending, 0)
+      assertEquals(store.snapshot.finalized, 1L)
+      assertEquals(store.finalizeTransaction(CoordinatorTransactionId(33L, 99L)), Left(Errors.CoordinatorLoadInProgress))
+    finally store.close()
+    val recovered = CoordinatorShardStore(directory, baseline)
+    try
+      assertEquals(recovered.snapshot.pending, 0)
+      assertEquals(recovered.metadata.groupImage.offsets.head.value.offset, 215L)
+    finally recovered.close()
+  }
+
   test("does not finalize an uncertified decision vote") {
     val directory = Files.createTempDirectory("cascade-coordinator-uncertified")
     val (_, delta) = groupDelta("uncertified", 301L, 15L)

@@ -147,6 +147,30 @@ final class CoordinatorShardQuorumSuite extends FunSuite:
       fixture.stores.zipWithIndex.filter(_._2 != 1).foreach { case (store, _) => store.close() }
   }
 
+  test("a survivor can finish with just one already-finalized peer after owner loss") {
+    val fixture = QuorumFixture(nodes, failedNodes = Set(1))
+    val transaction = CoordinatorTransactionId(510L, 610L)
+    val delta = groupDelta("lost-finalize-ack", 112L, 10L)
+    val certificate = CoordinatorDecisionCertificate.from(membership, Set(2, 3))
+    val survivor = fixture.quorum(localNodeId = 2)
+    try
+      fixture.stores.drop(1).foreach { store =>
+        assertEquals(store.recoverCertified(transaction, delta, certificate), Errors.None)
+      }
+      val peer = fixture.stores(2)
+      val committed = peer.finalizeTransaction(transaction).toOption.get
+      val before = peer.snapshot
+      assertEquals(survivor.resolvePending(Long.MaxValue), 1)
+      assertEquals(survivor.metadata, committed)
+      assertEquals(survivor.snapshot.store.pending, 0)
+      assertEquals(peer.snapshot.finalized, before.finalized)
+      assertEquals(peer.snapshot.journalBytes, before.journalBytes)
+    finally
+      survivor.close()
+      fixture.stores.head.close()
+      fixture.stores.last.close()
+  }
+
   test("a stale prepared transaction aborts only after a query quorum") {
     val fixture = QuorumFixture(nodes)
     val transaction = CoordinatorTransactionId(700L, 800L)

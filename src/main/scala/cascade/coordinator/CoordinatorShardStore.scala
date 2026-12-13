@@ -154,10 +154,17 @@ final class CoordinatorShardStore(
 
   def finalizeTransaction(transactionId: CoordinatorTransactionId): Either[Short, CoordinatorMetadata] = stateLock.exclusive {
     pending.get(transactionId) match
+      // Recovery can contact a voter that already forced Finalize before the
+      // owner disappeared. A lost acknowledgement must not strand the survivor.
+      case None if terminal.get(transactionId).contains(CoordinatorTransactionStatus.Finalized) => Right(state)
       case None => Left(Errors.CoordinatorLoadInProgress)
       case Some(_) if !certificates.contains(transactionId) => Left(Errors.InvalidRequest)
       case Some(delta) =>
-        CoordinatorShardState.merge(state, delta, delta.controllerTerm) match
+        // A newer checkpoint can arrive while a certified decision is in doubt.
+        // Persist its terminal marker without replaying or rolling back its data.
+        val merged = if CoordinatorShardState.includes(state, delta) then Right(state)
+          else CoordinatorShardState.merge(state, delta, delta.controllerTerm)
+        merged match
           case Left(_) =>
             conflictCount += 1L
             Left(Errors.CoordinatorLoadInProgress)
