@@ -7,33 +7,62 @@ import munit.FunSuite
 final class CoordinatorDeltaBatcherSuite extends FunSuite:
   test("coalesces concurrent compatible proposals and accounts retained work") {
     val dispatched = new java.util.concurrent.ConcurrentLinkedQueue[Int]()
+    val publishing = CountDownLatch(1)
+    val release = CountDownLatch(1)
     val batcher = CoordinatorDeltaBatcher(
-      CoordinatorPublicationConfig(maxRequests = 8, lingerMillis = 40L, queueTimeoutMillis = 2000L),
+      CoordinatorPublicationConfig(maxRequests = 8, lingerMillis = 0L, queueTimeoutMillis = 10000L),
       deltas =>
-        dispatched.add(deltas.size): Unit
+        if publishing.getCount > 0 then
+          publishing.countDown()
+          release.await()
+        else dispatched.add(deltas.size): Unit
         Vector.fill(deltas.size)(Errors.None)
     )
-    val executor = Executors.newFixedThreadPool(8)
-    val start = CountDownLatch(1)
+    val executor = Executors.newFixedThreadPool(9)
     try
+      // Hold the worker in a separate publication until all eight proposals
+      // are queued. Their coalescing must not depend on host scheduling latency.
+      val first = executor.submit[Short](() => batcher.submit(delta(8)))
+      assert(publishing.await(3L, TimeUnit.SECONDS))
       val results = (0 until 8).map { index =>
-        executor.submit[Short](() => { start.await(); batcher.submit(delta(index)) })
+        executor.submit[Short](() => batcher.submit(delta(index)))
       }
-      start.countDown()
+      val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5L)
+      while batcher.snapshot.pendingRequests < 9 && System.nanoTime() < deadline do Thread.sleep(1L)
+      assertEquals(batcher.snapshot.pendingRequests, 9)
+      release.countDown()
+      assertEquals(first.get(3L, TimeUnit.SECONDS), Errors.None)
       assertEquals(results.map(_.get(3L, TimeUnit.SECONDS)).toVector, Vector.fill(8)(Errors.None))
       val snapshot = batcher.snapshot
       assertEquals(dispatched.size(), 1)
       assertEquals(dispatched.peek(), 8)
       assertEquals(snapshot.pendingRequests, 0)
       assertEquals(snapshot.pendingBytes, 0L)
-      assertEquals(snapshot.accepted, 8L)
-      assertEquals(snapshot.completed, 8L)
-      assertEquals(snapshot.committedBatches, 1L)
-      assertEquals(snapshot.committedRequests, 8L)
+      assertEquals(snapshot.accepted, 9L)
+      assertEquals(snapshot.completed, 9L)
+      assertEquals(snapshot.committedBatches, 2L)
+      assertEquals(snapshot.committedRequests, 9L)
       assert(snapshot.queueNanos > 0L)
     finally
+      release.countDown()
       batcher.close()
       executor.shutdownNow(): Unit
+  }
+
+  test("a failed batch returns capacity before its caller can resubmit") {
+    val calls = new java.util.concurrent.atomic.AtomicInteger()
+    val batcher = CoordinatorDeltaBatcher(
+      CoordinatorPublicationConfig(maxRequests = 1, maxPendingRequests = 1, lingerMillis = 0L),
+      _ => if calls.getAndIncrement() == 0 then throw new java.io.IOException("publication failed")
+           else Vector(Errors.None)
+    )
+    try
+      assertEquals(batcher.submit(delta(1)), Errors.CoordinatorNotAvailable)
+      assertEquals(batcher.submit(delta(2)), Errors.None)
+      assertEquals(batcher.snapshot.failed, 1L)
+      assertEquals(batcher.snapshot.rejected, 0L)
+      assertEquals(batcher.snapshot.pendingBytes, 0L)
+    finally batcher.close()
   }
 
   test("rejects oversized and over-capacity proposals before publication") {

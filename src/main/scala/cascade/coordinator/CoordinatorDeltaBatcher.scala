@@ -124,23 +124,24 @@ final class CoordinatorDeltaBatcher(
       while !closed do
         val batch = takeBatch()
         if batch.nonEmpty then
+          var results = Vector.empty[Short]
           try
-            val results = publish(batch.map(_.delta))
-            require(results.size == batch.size, "coordinator publication result count mismatch")
+            val published = publish(batch.map(_.delta))
+            require(published.size == batch.size, "coordinator publication result count mismatch")
+            results = published
+          catch case NonFatal(_) => ()
+          finally
             monitor.synchronized {
+              // Return capacity before completing callers. An immediate follow-up
+              // proposal must not see the previous batch charged to the queue.
+              batch.foreach(release)
               val successful = results.count(_ == Errors.None)
               if successful > 0 then committedBatches += 1L
               committedRequests += successful.toLong
               conflictedRequests += results.count(_ == Errors.CoordinatorLoadInProgress).toLong
+              if results.isEmpty then batch.foreach(entry => complete(entry, Errors.CoordinatorNotAvailable))
+              else batch.zip(results).foreach((entry, code) => complete(entry, code))
             }
-            batch.zip(results).foreach((entry, code) => complete(entry, code))
-          catch case NonFatal(_) => batch.foreach(entry => complete(entry, Errors.CoordinatorNotAvailable))
-          finally monitor.synchronized {
-            batch.foreach { entry =>
-              complete(entry, Errors.CoordinatorNotAvailable)
-              release(entry)
-            }
-          }
     finally stopPending()
 
   private def release(entry: Entry): Unit =
