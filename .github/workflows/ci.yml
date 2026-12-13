@@ -12,16 +12,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "21"
           cache: sbt
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
-      - uses: azure/setup-kubectl@v4
+      - uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
       - name: Validate reviewed repository contracts
         run: |
           node --test scripts/*.test.mjs
@@ -34,7 +36,7 @@ jobs:
           ./sbt clean coverage test coverageReport
       - name: Archive code coverage
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scala-code-coverage
           path: target/scala-*/scoverage-report
@@ -45,7 +47,7 @@ jobs:
           node scripts/check-performance-regression.mjs artifacts/performance-regression.json performance/ci-thresholds.json
       - name: Archive performance evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: performance-regression-evidence
           path: artifacts/performance-regression.json
@@ -56,7 +58,7 @@ jobs:
           jq -e '.status == "passed" and .byte_exact_verified == 500 and (.samples | length) == 8 and ([.samples[] | select(.mode == "cached") | .reused_shards > .encoded_shards] | all)' artifacts/coordinator-snapshot.json
       - name: Archive snapshot preparation evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coordinator-snapshot-evidence
           path: artifacts/coordinator-snapshot.json
@@ -71,27 +73,29 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "21"
           cache: sbt
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: compatibility/node/package-lock.json
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
           cache: pip
           cache-dependency-path: compatibility/python/requirements.txt
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: compatibility/go/go.mod
           cache-dependency-path: compatibility/go/go.sum
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: "8.0.x"
           cache: true
@@ -102,7 +106,7 @@ jobs:
           compatibility/run.sh
       - name: Archive exact client-version evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: non-java-client-version-evidence
           path: artifacts/non-java-client-versions.json
@@ -121,8 +125,10 @@ jobs:
           - { lifecycle: persistent, concurrency: 32, batch: 1, linger: 0 }
           - { lifecycle: persistent, concurrency: 32, batch: 64, linger: 2 }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "21"
@@ -139,7 +145,7 @@ jobs:
           jq -e '.offset_read_snapshots >= (.groups * 2) and .offset_read_keys >= (.groups * 2) and .stable_offset_snapshots >= 0 and .transaction_visibility_snapshots >= 0' artifacts/coordinator-scale.json
       - name: Archive coordinator qualification evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coordinator-scale-evidence-${{ matrix.lifecycle }}-${{ matrix.concurrency }}-batch-${{ matrix.batch }}
           path: artifacts/coordinator-scale.json
@@ -153,10 +159,11 @@ jobs:
       matrix:
         baseline: ["1.0.0", "format9", "format10", "format11"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "21"
@@ -166,7 +173,7 @@ jobs:
         run: ./scripts/qualify-rolling-upgrade.ps1 -Baseline '${{ matrix.baseline }}' -Report artifacts/rolling-upgrade.json
       - name: Archive rolling-upgrade evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rolling-upgrade-evidence-${{ matrix.baseline }}
           path: artifacts/rolling-upgrade.json

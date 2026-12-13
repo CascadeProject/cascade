@@ -30,7 +30,7 @@ I want to be honest about where the project is today: Cascade isn't a production
 
 If you work with Scala, storage engines, distributed systems, Kafka internals, or performance engineering, I'd really like your feedback. Contributions are welcome too.
 
-Project: https://github.com/miladsade96/cascade
+Project: https://github.com/CascadeProject/cascade
 
 #Scala #OpenSource #DistributedSystems #Kafka #Streaming #DataEngineering #JVM
 
@@ -51,6 +51,6 @@ It speaks the Kafka wire protocol, so existing Kafka clients can use it without 
 
 It isn't a production Kafka replacement yet. I still have a lot to build, and contributions are welcome.
 
-Project: https://github.com/miladsade96/cascade
+Project: https://github.com/CascadeProject/cascade
 
 #Scala #OpenSource #Kafka #DistributedSystems #DataEngineering

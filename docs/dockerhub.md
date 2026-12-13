@@ -33,10 +33,10 @@ The exact `1.16.0` registry image passes the packaged runtime gate, five externa
 
 Cascade is **not yet a production-grade Kafka replacement**. The actual 72-hour authenticated soak, three-independent-host failure-domain run, dedicated-host capacity envelope, physical power/device loss, recurring encrypted off-host full-cluster restore drills, and future adjacent published-image boundaries remain open. Exact qualification, current scan results, publication status, and immutable digests are in the release notes. A clean scan is point-in-time evidence, not a permanent security guarantee.
 
-- [Source and API compatibility](https://github.com/miladsade96/cascade)
-- [Container guide](https://github.com/miladsade96/cascade/blob/main/docs/containers.md)
-- [Release notes](https://github.com/miladsade96/cascade/blob/main/docs/releases/1.16.0.md)
-- [Release security policy](https://github.com/miladsade96/cascade/blob/main/docs/container-security.md)
-- [Production-readiness checklist](https://github.com/miladsade96/cascade/blob/main/docs/production-readiness.md)
+- [Source and API compatibility](https://github.com/CascadeProject/cascade)
+- [Container guide](https://github.com/CascadeProject/cascade/blob/main/docs/containers.md)
+- [Release notes](https://github.com/CascadeProject/cascade/blob/main/docs/releases/1.16.0.md)
+- [Release security policy](https://github.com/CascadeProject/cascade/blob/main/docs/container-security.md)
+- [Production-readiness checklist](https://github.com/CascadeProject/cascade/blob/main/docs/production-readiness.md)
 
 Apache License 2.0. This file is the version-controlled Docker Hub description; publishing the image does not automatically update the repository description on Docker Hub.

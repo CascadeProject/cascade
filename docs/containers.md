@@ -189,6 +189,8 @@ actual="$(docker buildx imagetools inspect YOUR_DOCKERHUB_USERNAME/cascade:1.17.
 test "$actual" = "$expected"
 ```
 
-The automated path is `.github/workflows/container.yml`. I configure the GitHub repository variable `DOCKERHUB_USERNAME` and the secret `DOCKERHUB_TOKEN`. Pull requests and `main` pushes qualify without publishing. A matching `v*` tag or manual run publishes only the explicit release version after all gates pass. The publish job loads the already-tested image archive, scans again, and checks the remote digest; it never rebuilds, adds ARM64, or moves `latest`. Docker's containerd image store is required to preserve attestations through local loading/export.
+I run [the container workflow](https://github.com/CascadeProject/cascade/actions/workflows/container.yml) in `CascadeProject/cascade`. The Docker Hub namespace is still `miladsade96`: I set the repository variable `DOCKERHUB_USERNAME` to that Docker ID and store the access token in the Actions secret `DOCKERHUB_TOKEN`. Changing the GitHub owner does not rename published images.
+
+Pull requests and normal pushes to `main` cannot publish. Only a matching `v*` tag or a manual run on `main` can publish the explicit release version after all gates pass. The publish job loads the already-tested image archive, scans again, and checks the remote digest; it never rebuilds, adds ARM64, or moves `latest`. Docker's containerd image store is required to preserve attestations through local loading/export.
 
 I treat image tags as release pointers, not backups. I deploy immutable image digests, retain the matching source tag and provenance, scan the resulting SBOM, and practice restoring the broker data volume independently of the image.

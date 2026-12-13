@@ -14,6 +14,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$sbtRunner = Join-Path $repository $(if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { 'sbt.bat' } else { 'sbt' })
 if ([string]::IsNullOrWhiteSpace($CandidateVersion)) {
     $CandidateVersion = (Get-Content -LiteralPath (Join-Path $repository 'VERSION') -Raw).Trim()
 }
@@ -41,7 +42,7 @@ if ($candidateRevision -ne $revision) {
 
 Push-Location $repository
 try {
-    & .\sbt.bat Test/compile
+    & $sbtRunner Test/compile
     if ($LASTEXITCODE -ne 0) { throw "Test compilation failed with exit code $LASTEXITCODE" }
     $reportArgument = $Report.Replace('\', '/')
     $runner = @(
@@ -55,7 +56,7 @@ try {
         '--report', ('"' + $reportArgument + '"')
     ) -join ' '
     if ($KeepResources) { $runner += ' --keep-resources' }
-    & .\sbt.bat $runner
+    & $sbtRunner $runner
     if ($LASTEXITCODE -ne 0) { throw "Adjacent image qualification failed with exit code $LASTEXITCODE" }
     if (-not (Test-Path -LiteralPath $Report)) { throw 'Adjacent image qualification did not publish its report.' }
     $evidence = Get-Content -LiteralPath $Report -Raw | ConvertFrom-Json

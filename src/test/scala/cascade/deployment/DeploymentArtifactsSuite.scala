@@ -8,6 +8,28 @@ final class DeploymentArtifactsSuite extends FunSuite:
   private val deploymentVersion = read("deploy/VERSION").trim
   private val deployment = read("deploy/kubernetes/statefulsets.yaml")
 
+  test("OCI metadata and project links point to the GitHub organization, not the image namespace") {
+    val source = "https://github.com/CascadeProject/cascade"
+    val dockerfile = read("Dockerfile")
+    for label <- Seq("url", "source") do
+      assert(dockerfile.contains(s"""org.opencontainers.image.$label="$source""""))
+    for file <- Seq("docs/dockerhub.md", "docs/launch-announcement.md") do
+      val document = read(file)
+      assert(document.contains(source), file)
+      assert(!document.contains("github.com/" + "miladsade96/cascade"), file)
+  }
+
+  test("CI actions use immutable revisions and do not persist checkout credentials") {
+    for file <- Seq(".github/workflows/ci.yml", ".github/workflows/container.yml") do
+      val workflow = read(file)
+      val actions = workflow.linesIterator.map(_.trim.stripPrefix("- ")).filter(_.startsWith("uses: ")).toVector
+      assert(actions.nonEmpty, file)
+      actions.foreach(line => assert(line.matches("uses: [^@ ]+@[0-9a-f]{40}( +#.*)?"), line))
+      val checkouts = actions.count(_.startsWith("uses: actions/checkout@"))
+      assert(checkouts > 0, file)
+      assertEquals(occurrences(workflow, "persist-credentials: false"), checkouts)
+  }
+
   test("release metadata and Kubernetes broker identities stay aligned") {
     val build = read("build.sbt")
     val dockerfile = read("Dockerfile")
@@ -70,6 +92,11 @@ final class DeploymentArtifactsSuite extends FunSuite:
   test("container publication reuses an attested image and requires a blocking security gate") {
     val workflow = read(".github/workflows/container.yml")
     val gate = read("scripts/qualify-image-security.mjs")
+    val verify = workflow.take(workflow.indexOf("  publish:"))
+    val login = verify.indexOf("uses: docker/login-action@")
+    assert(login > 0 && login < verify.indexOf("node scripts/qualify-image-security.mjs"))
+    assert(verify.contains("github.event_name != 'pull_request'"))
+    assert(!verify.contains("continue-on-error"))
     val publish = workflow.substring(workflow.indexOf("  publish:"))
     assert(publish.contains("needs: verify"))
     assert(publish.contains("docker load --input artifacts/qualified-container/image.tar"))

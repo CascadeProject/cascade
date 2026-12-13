@@ -60,7 +60,7 @@ python compatibility/python/smoke.py
 (cd compatibility/go && go run .)
 dotnet run --configuration Release --project compatibility/dotnet/CascadeCompatibility.csproj
 
-compatibility/matrix.sh artifacts/non-java-client-versions.json
+bash compatibility/matrix.sh artifacts/non-java-client-versions.json
 
 if grep -q '"event":"protocol_error"' "$broker_log"; then
   cat "$broker_log"

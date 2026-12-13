@@ -40,17 +40,14 @@ if ($metadata.Id -notmatch '^sha256:[0-9a-f]{64}$') { throw 'Broker image ID is 
 $imageId = $metadata.Id
 $revision = $metadata.Config.Labels.'org.opencontainers.image.revision'
 
-$listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
-$listener.Start()
-$hostPort = ([Net.IPEndPoint]$listener.LocalEndpoint).Port
-$listener.Stop()
 $runId = [Guid]::NewGuid().ToString('N')
 $containerName = "cascade-java-matrix-$runId"
 $volumeName = "cascade-java-matrix-data-$runId"
 $mavenCacheName = "cascade-java-matrix-m2-$runId"
 $mavenWorkName = "cascade-java-matrix-work-$runId"
 $javaProject = [IO.Path]::GetFullPath((Join-Path $repository 'compatibility/java'))
-$bootstrap = "host.docker.internal:$hostPort"
+# The offline clients share the broker network namespace, including its loopback.
+$bootstrap = '127.0.0.1:9092'
 $startedAt = [DateTimeOffset]::UtcNow
 
 try {
@@ -60,7 +57,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Could not create the Java client matrix dependency-cache volume.' }
     & docker volume create --label 'cascade.qualification=java-client-matrix' $mavenWorkName | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not create the Java client matrix work volume.' }
-    & docker run --rm --pull never `
+    & docker run --rm --pull missing `
         --mount "type=bind,source=$javaProject,target=/source,readonly" `
         --mount "type=volume,source=$mavenWorkName,target=/work" `
         $MavenImage sh -ceu 'cp -R /source/. /work/'
@@ -68,10 +65,9 @@ try {
     & docker run --detach --init --name $containerName --read-only --cap-drop ALL `
         --security-opt no-new-privileges:true --memory 2g `
         --tmpfs '/tmp:size=64m,mode=1777,nosuid,nodev,noexec' `
-        --publish "127.0.0.1:$hostPort`:9092" `
         --mount "type=volume,source=$volumeName,target=/var/lib/cascade" `
-        $imageId --host 0.0.0.0 --port 9092 --advertised-host host.docker.internal `
-        --advertised-port $hostPort --data-dir /var/lib/cascade --flush-policy sync --operations-port 9404 | Out-Null
+        $imageId --host 127.0.0.1 --port 9092 --advertised-host 127.0.0.1 `
+        --advertised-port 9092 --data-dir /var/lib/cascade --flush-policy sync --operations-port 9404 | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Could not start the Java client matrix broker.' }
 
     $healthy = $false
@@ -107,7 +103,7 @@ try {
 
     foreach ($version in $versions) {
         $topic = "java-client-$($version.Replace('.', '-'))"
-        & docker run --rm --pull never --add-host 'host.docker.internal:host-gateway' `
+        & docker run --rm --pull never --network "container:$containerName" `
             --mount "type=volume,source=$mavenWorkName,target=/work" --workdir /work `
             --mount "type=volume,source=$mavenCacheName,target=/root/.m2" `
             $MavenImage mvn -q -o -B -ntp "-Dkafka.version=$version" `

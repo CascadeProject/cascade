@@ -15,7 +15,7 @@ I use “Not in smoke” instead of a checkmark when that external client has no
 On Linux or in CI I run the complete external matrix with:
 
 ```bash
-chmod +x compatibility/run.sh
+chmod +x sbt compatibility/run.sh
 compatibility/run.sh
 ```
 
@@ -37,7 +37,7 @@ I run the independent Java-version matrix against the same immutable image with:
 ./scripts/qualify-java-client-versions.ps1 -BrokerImage miladsade96/cascade:1.17.0 -ExpectedVersion 1.17.0
 ```
 
-`compatibility/java/versions.txt` is the reviewed release matrix. The runner validates every version string, requires at least two unique releases, prefetches each pinned dependency set with bounded retries, and then runs every client with Maven offline in a separate process boundary. It checks 25 exact records and committed offset 25, rejects broker protocol errors, and writes image-ID-bound JSON evidence. Adding a row without running it does not count as support.
+`compatibility/java/versions.txt` is the reviewed release matrix. The runner pulls its digest-pinned Maven image if missing, validates every version string, requires at least two unique releases, and prefetches each dependency set with bounded retries. The offline Maven clients share the broker's network namespace and use loopback without publishing a host port. Each checks 25 exact records and committed offset 25. The runner rejects broker protocol errors and writes image-ID-bound JSON evidence. Adding a row without running it does not count as support.
 
 On 2026-10-27 all five rows passed against the exact published 1.16.0 image ID `sha256:85c727ab007c3f5fbb10f0f616e27f76e5fbbea989ea90caeacc88942be30883`. Every client produced and consumed 25/25 exact records, and the Admin client read committed offset 25. All dependency prefetches succeeded on their first bounded attempt; the actual compatibility runs then used the completed cache offline. A single newest-client pass does not substitute for this matrix.
 

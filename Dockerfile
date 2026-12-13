@@ -64,8 +64,8 @@ ARG CREATED=unknown
 
 LABEL org.opencontainers.image.title="Cascade" \
       org.opencontainers.image.description="A high-performance Kafka wire-compatible broker written in Scala" \
-      org.opencontainers.image.url="https://github.com/miladsade96/cascade" \
-      org.opencontainers.image.source="https://github.com/miladsade96/cascade" \
+      org.opencontainers.image.url="https://github.com/CascadeProject/cascade" \
+      org.opencontainers.image.source="https://github.com/CascadeProject/cascade" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.created="${CREATED}" \
