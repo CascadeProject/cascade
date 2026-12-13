@@ -7,6 +7,29 @@ import munit.FunSuite
 import scala.jdk.CollectionConverters.*
 
 final class GroupCoordinatorSuite extends FunSuite:
+  test("shutdown wakes sync without waiting for the client rebalance deadline") {
+    val directory = Files.createTempDirectory("cascade-sync-shutdown")
+    val coordinator = GroupCoordinator(directory.resolve("offsets.log"), scheduleExpiration = false)
+    try
+      val joined = coordinator.join(command("", Array[Byte](1), Some("worker-a")))
+      assertEquals(joined.errorCode, Errors.None)
+      val result = java.util.concurrent.CompletableFuture[Short]()
+      val waiter = Thread.ofVirtual().start(() => {
+        val sync = coordinator.sync("workers", joined.generationId, joined.memberId, Some("worker-a"), Vector.empty)
+        result.complete(sync.errorCode): Unit
+      })
+      val deadline = System.nanoTime() + 3_000_000_000L
+      while waiter.getState != Thread.State.TIMED_WAITING && waiter.isAlive && System.nanoTime() < deadline do
+        Thread.sleep(5L)
+      assertEquals(waiter.getState, Thread.State.TIMED_WAITING)
+      coordinator.stopRebalances()
+      assertEquals(result.get(2L, java.util.concurrent.TimeUnit.SECONDS), Errors.CoordinatorNotAvailable)
+      assertEquals(coordinator.join(command("", Array[Byte](2))).errorCode, Errors.CoordinatorNotAvailable)
+    finally
+      coordinator.close()
+      deleteTree(directory)
+  }
+
   test("transactional offset validation fences stale consumer epochs without mutation") {
     val directory = Files.createTempDirectory("cascade-transaction-member-validation")
     val coordinator = GroupCoordinator(directory.resolve("offsets.log"), scheduleExpiration = false)

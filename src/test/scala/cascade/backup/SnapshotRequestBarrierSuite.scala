@@ -6,6 +6,20 @@ import java.util.concurrent.atomic.AtomicLong
 import munit.FunSuite
 
 final class SnapshotRequestBarrierSuite extends FunSuite:
+  test("shutdown cancels admissions without disturbing an active snapshot") {
+    val barrier = SnapshotRequestBarrier()
+    val id = UUID.randomUUID()
+    barrier.freeze(id, 60000L)
+    val capture = barrier.beginCapture(id)
+    try
+      barrier.stopAdmission()
+      intercept[java.util.concurrent.CancellationException](barrier.enter())
+      assert(barrier.isOwnedBy(id))
+    finally
+      capture.close()
+      barrier.release(id)
+  }
+
   test("freeze drains admitted requests and blocks new work until release") {
     val barrier = SnapshotRequestBarrier()
     val snapshotId = UUID.randomUUID()

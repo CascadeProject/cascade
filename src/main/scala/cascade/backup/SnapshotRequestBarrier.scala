@@ -10,16 +10,24 @@ final class SnapshotRequestBarrier(clockNanos: () => Long = () => System.nanoTim
   private var deadlineNanos = 0L
   private var captureCount = 0
   private var leaseNanos = 0L
+  private var stopping = false
+
+  /** Wake blocked admissions without releasing the lease of an active capture. */
+  private[cascade] def stopAdmission(): Unit = synchronized {
+    stopping = true
+    notifyAll()
+  }
 
   def enter(): AutoCloseable = synchronized {
     expireIfEligible()
-    while owner.nonEmpty do
+    while !stopping && owner.nonEmpty do
       val remaining = deadlineNanos - clockNanos()
       if captureCount == 0 && remaining <= 0L then expireIfEligible()
       else
         val waitMillis = if captureCount > 0 then 1000L else math.max(1L, TimeUnit.NANOSECONDS.toMillis(remaining))
         wait(waitMillis)
         expireIfEligible()
+    if stopping then throw java.util.concurrent.CancellationException("broker is stopping")
     activeRequests = Math.addExact(activeRequests, 1)
     new AutoCloseable:
       private var closed = false

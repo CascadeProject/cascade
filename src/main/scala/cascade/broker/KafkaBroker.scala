@@ -15,7 +15,7 @@ import java.io.{BufferedInputStream, BufferedOutputStream, DataInputStream, Data
 import java.net.{InetSocketAddress, ServerSocket, Socket, SocketException}
 import java.nio.file.Files
 import javax.net.ssl.{SSLPeerUnverifiedException, SSLSocket}
-import java.util.concurrent.{ExecutorService, Executors, TimeUnit}
+import java.util.concurrent.{ConcurrentHashMap, CountDownLatch, ExecutorService, Executors, TimeUnit}
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong}
 import java.nio.file.Path
 import java.util.UUID
@@ -62,6 +62,8 @@ final class KafkaBroker(
   }
   private val server = ServerSocket()
   private val connections: ExecutorService = Executors.newVirtualThreadPerTaskExecutor()
+  private val openSockets = ConcurrentHashMap.newKeySet[Socket]()
+  private val stopping = CountDownLatch(1)
   private val connectionAdmission = ConnectionAdmission(
     config.security.resources.maxConnections,
     config.security.resources.maxConnectionsPerIp
@@ -367,12 +369,21 @@ final class KafkaBroker(
     if closed.compareAndSet(false, true) then
       if operationalEventsEnabled then eventLog.info("broker_stopping", brokerFields)
       running.set(false)
+      stopping.countDown()
+      snapshotBarrier.stopAdmission()
+      groupCoordinator.stopRebalances()
       Option(capacityMonitor).foreach(_.close())
       Option(operationsServer).foreach(_.close())
       server.close()
-      connections.shutdownNow()
+      // Interrupting a handler in FileChannel.write/force closes the shared audit
+      // or journal channel. Wake socket readers directly and let admitted work drain.
+      connections.shutdown()
       Option(acceptThread).foreach(_.join(5000))
-      connections.awaitTermination(5, TimeUnit.SECONDS)
+      openSockets.forEach { socket =>
+        try socket.close()
+        catch case _: java.io.IOException => ()
+      }
+      connections.close()
       registry.stopLifecycle()
       Option(handler).foreach(_.close())
       Option(clusterSnapshotCoordinator).foreach(_.close())
@@ -401,13 +412,17 @@ final class KafkaBroker(
             try
               socket.setTcpNoDelay(true)
               socket.setKeepAlive(true)
+              openSockets.add(socket): Unit
               val task = new Runnable:
                 override def run(): Unit =
                   try serve(socket)
-                  finally lease.close()
+                  finally
+                    openSockets.remove(socket): Unit
+                    lease.close()
               connections.submit(task): Unit
             catch
               case error: Throwable =>
+                openSockets.remove(socket): Unit
                 lease.close()
                 socket.close()
                 throw error
@@ -432,13 +447,14 @@ final class KafkaBroker(
           input.readFully(frame)
           val apiKey = requestApiKey(frame)
           val clientTraffic = !cascade.cluster.InternalApi.contains(apiKey)
-          connected = (!clientTraffic || applyIngressQuota(requestQuota, session, size + Integer.BYTES)) &&
+          connected = running.get() && (!clientTraffic || applyIngressQuota(requestQuota, session, size + Integer.BYTES)) &&
             (!clientTraffic || apiKey != ApiKey.Produce || applyIngressQuota(produceQuota, session, size + Integer.BYTES)) &&
             handleAdmitted(frame, apiKey, session, output, clientTraffic)
         catch
           case _: EOFException => connected = false
     catch
       case _: SocketException => ()
+      case _: java.util.concurrent.CancellationException if !running.get() => ()
       case error: ProtocolException => eventLog.error("protocol_error", error, brokerFields)
       case error: Throwable => eventLog.error("connection_error", error, brokerFields)
     finally socket.close()
@@ -463,17 +479,17 @@ final class KafkaBroker(
             val currentHandler = handler
             if currentHandler == null then throw IllegalStateException("request handler is not initialized")
             currentHandler.handle(frame, session).foreach { response =>
-            val ingressDelay = session.consumeThrottleMillis().toLong
-            val responseDelay = if enforceTrafficQuota then egressDelay(responseQuota, session.principal, response.length) else 0L
-            val fetchDelay =
-              if enforceTrafficQuota && apiKey == ApiKey.Fetch then egressDelay(fetchQuota, session.principal, response.length)
-              else 0L
-            val egressThrottle = Math.addExact(responseDelay, fetchDelay)
-            ProtocolThrottle.add(response, apiKey, Math.addExact(ingressDelay, egressThrottle))
-            if egressThrottle > 0L then Thread.sleep(egressThrottle)
-            output.write(response)
-            output.flush()
-            trafficMetrics.recordResponse(response.length)
+              val ingressDelay = session.consumeThrottleMillis().toLong
+              val responseDelay = if enforceTrafficQuota then egressDelay(responseQuota, session.principal, response.length) else 0L
+              val fetchDelay =
+                if enforceTrafficQuota && apiKey == ApiKey.Fetch then egressDelay(fetchQuota, session.principal, response.length)
+                else 0L
+              val egressThrottle = Math.addExact(responseDelay, fetchDelay)
+              ProtocolThrottle.add(response, apiKey, Math.addExact(ingressDelay, egressThrottle))
+              if egressThrottle == 0L || !stopping.await(egressThrottle, TimeUnit.MILLISECONDS) then
+                output.write(response)
+                output.flush()
+                trafficMetrics.recordResponse(response.length)
             }
             !session.terminateRequested
           catch
@@ -509,8 +525,7 @@ final class KafkaBroker(
       case QuotaDecision.Rejected(_) => false
       case QuotaDecision.Throttle(delayMillis) =>
         session.addThrottle(delayMillis)
-        if delayMillis > 0L then Thread.sleep(delayMillis)
-        true
+        !stopping.await(delayMillis, TimeUnit.MILLISECONDS)
       case QuotaDecision.Allowed => true
 
   private def egressDelay(quota: RequestQuota, principal: String, bytes: Int): Long =

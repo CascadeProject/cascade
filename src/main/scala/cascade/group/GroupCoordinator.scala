@@ -69,6 +69,7 @@ final class GroupCoordinator(
   require(journalCompactionBytes >= 1024L, "offset journal compaction threshold must be at least 1 KiB")
   private val EmptyAssignment = Array.emptyByteArray
   private val closed = AtomicBoolean(false)
+  private var stopping = false
   private val groups = mutable.HashMap.empty[String, ManagedGroup]
   private val consumerGroups = mutable.HashMap.empty[String, ManagedConsumerGroup]
   private var expirationOwners = Set.empty[String]
@@ -323,6 +324,7 @@ final class GroupCoordinator(
   }
 
   def join(command: JoinGroupCommand): JoinGroupResult = stateLock.exclusive {
+    if stopping then return joinError(Errors.CoordinatorNotAvailable, command.memberId)
     if command.groupId.isEmpty then return joinError(Errors.InvalidGroupId, command.memberId)
     if command.sessionTimeoutMillis <= 0 || command.rebalanceTimeoutMillis <= 0 then
       return joinError(Errors.InvalidSessionTimeout, command.memberId)
@@ -394,7 +396,7 @@ final class GroupCoordinator(
     if group.joined.size == group.members.size then completeJoin(group)
     else awaitJoin(group, effectiveCommand.memberId)
 
-    if !checkpointState() then return joinError(Errors.CoordinatorNotAvailable, effectiveCommand.memberId)
+    if stopping || !checkpointState() then return joinError(Errors.CoordinatorNotAvailable, effectiveCommand.memberId)
 
     group.members.get(effectiveCommand.memberId) match
       case None => joinError(Errors.UnknownMemberId, effectiveCommand.memberId)
@@ -417,6 +419,7 @@ final class GroupCoordinator(
       groupInstanceId: Option[String],
       assignments: Vector[(String, Array[Byte])]
   ): SyncGroupResult = stateLock.exclusive {
+    if stopping then return SyncGroupResult(Errors.CoordinatorNotAvailable, EmptyAssignment)
     groups.get(groupId) match
       case None => SyncGroupResult(Errors.UnknownMemberId, EmptyAssignment)
       case Some(group) =>
@@ -437,7 +440,7 @@ final class GroupCoordinator(
               stateLock.signalChange()
             else if group.phase == GroupStatus.CompletingRebalance then awaitSync(group, memberId)
 
-            if changed && !checkpointState() then
+            if stopping || (changed && !checkpointState()) then
               return SyncGroupResult(Errors.CoordinatorNotAvailable, EmptyAssignment)
 
             group.members.get(memberId) match
@@ -612,12 +615,15 @@ final class GroupCoordinator(
     else OffsetDeleteResult(Errors.None, partitionErrors)
   }
 
+  private[cascade] def stopRebalances(): Unit = stateLock.exclusive {
+    stopping = true
+    stateLock.signalChange()
+  }
+
   override def close(): Unit =
     if closed.compareAndSet(false, true) then
-      expirationExecutor.foreach { executor =>
-        executor.shutdownNow(): Unit
-        executor.awaitTermination(5L, TimeUnit.SECONDS): Unit
-      }
+      stopRebalances()
+      expirationExecutor.foreach(_.close())
       offsets.close()
 
   private def successfulJoin(group: ManagedGroup, member: GroupMember): JoinGroupResult =
@@ -652,16 +658,16 @@ final class GroupCoordinator(
 
   private def awaitJoin(group: ManagedGroup, memberId: String): Unit =
     var remainingMillis = group.rebalanceDeadlineMillis - System.currentTimeMillis()
-    while group.phase == GroupStatus.PreparingRebalance && group.members.contains(memberId) && remainingMillis > 0L do
+    while !stopping && group.phase == GroupStatus.PreparingRebalance && group.members.contains(memberId) && remainingMillis > 0L do
       stateLock.awaitChange(math.max(1L, remainingMillis))
       remainingMillis = group.rebalanceDeadlineMillis - System.currentTimeMillis()
-    if group.phase == GroupStatus.PreparingRebalance then
+    if !stopping && group.phase == GroupStatus.PreparingRebalance then
       group.members.keysIterator.filterNot(group.joined.contains).toVector.foreach(group.members.remove)
       completeJoin(group)
 
   private def awaitSync(group: ManagedGroup, memberId: String): Unit =
     var remainingMillis = group.rebalanceDeadlineMillis - System.currentTimeMillis()
-    while group.phase == GroupStatus.CompletingRebalance && group.members.contains(memberId) && remainingMillis > 0L do
+    while !stopping && group.phase == GroupStatus.CompletingRebalance && group.members.contains(memberId) && remainingMillis > 0L do
       stateLock.awaitChange(math.max(1L, remainingMillis))
       remainingMillis = group.rebalanceDeadlineMillis - System.currentTimeMillis()
 

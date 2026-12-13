@@ -5,6 +5,27 @@ import munit.FunSuite
 import scala.jdk.CollectionConverters.*
 
 final class ShutdownMarkerSuite extends FunSuite:
+  test("shutdown drains idle and partial-frame connections before marking the broker clean") {
+    val directory = Files.createTempDirectory("cascade-drain-connections")
+    val broker = KafkaBroker(BrokerConfig(bindHost = "127.0.0.1", port = 0, dataDirectory = directory))
+    try
+      broker.start()
+      val sockets = Vector.fill(4)(new java.net.Socket("127.0.0.1", broker.boundPort))
+      try
+        java.io.DataOutputStream(sockets.head.getOutputStream).writeInt(256)
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while broker.connectionAdmissionSnapshot.active < sockets.size && System.nanoTime() < deadline do
+          Thread.sleep(5L)
+        assertEquals(broker.connectionAdmissionSnapshot.active, sockets.size)
+        broker.close()
+        assertEquals(broker.connectionAdmissionSnapshot.active, 0)
+        assertEquals(ShutdownMarker(directory).beginRecovery(), RecoveryMode.Clean)
+      finally sockets.foreach(_.close())
+    finally
+      broker.close()
+      deleteTree(directory)
+  }
+
   test("fresh, clean, and unclean starts are distinguished") {
     val directory = Files.createTempDirectory("cascade-shutdown-marker")
     try

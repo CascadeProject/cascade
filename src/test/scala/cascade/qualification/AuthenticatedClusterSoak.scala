@@ -120,7 +120,8 @@ object AuthenticatedClusterSoak:
       validateRequiredEvidence(config, counters)
     catch
       case NonFatal(error) =>
-        failure = Some(s"${error.getClass.getSimpleName}: ${Option(error.getMessage).getOrElse("no message")}")
+        val source = error.getStackTrace.find(_.getClassName.startsWith("cascade.")).fold("")(frame => s" at $frame")
+        failure = Some(s"${error.getClass.getSimpleName}: ${Option(error.getMessage).getOrElse("no message")}$source")
         counters = counters.copy(mismatches = counters.mismatches + 1L)
     finally
       clients.foreach(client => try client.close() catch case NonFatal(_) => ())
