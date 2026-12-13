@@ -216,20 +216,40 @@ object RollingUpgradeQualification:
       processes(nodeId - 1).foreach(_.stop())
       processes(nodeId - 1) = None
 
-    def ready(port: Int): Boolean =
+    def readiness(port: Int): String =
       val request = HttpRequest.newBuilder(URI.create(s"http://127.0.0.1:$port/ready"))
         .timeout(Duration.ofSeconds(2)).GET().build()
-      try http.send(request, HttpResponse.BodyHandlers.discarding()).statusCode() == 200
-      catch case _: Throwable => false
+      try
+        val response = http.send(request, HttpResponse.BodyHandlers.ofString())
+        if response.statusCode() == 200 then "ready" else response.body().take(512)
+      catch case error: java.io.IOException => error.getClass.getSimpleName
 
     def awaitReady(): Unit =
-      val running = processes.zipWithIndex.collect { case (Some(_), index) => operationsPorts(index) }.toVector
+      val running = processes.indices.filter(i => processes(i).isDefined).toVector
+      val voters = running.map(_ + 1).toSet
       val deadline = System.nanoTime() + Duration.ofSeconds(45).toNanos
-      var healthy = false
-      while !healthy && System.nanoTime() < deadline do
-        healthy = running.forall(ready)
-        if !healthy then Thread.sleep(100L)
-      if !healthy then throw IllegalStateException(s"cluster did not become ready on operations ports ${running.mkString(",")}")
+      var observations = Map.empty[Int, String]
+      var stableSince = 0L
+      while System.nanoTime() < deadline do
+        observations = running.map { index =>
+          val process = processes(index).get
+          if !process.isAlive then
+            throw IllegalStateException(s"broker ${index + 1} exited: ${process.output.takeRight(8).mkString(" | ")}")
+          index + 1 -> readiness(operationsPorts(index))
+        }.toMap
+        // A live operations endpoint can precede ISR recovery. Never stop the next
+        // voter until the traffic partition is fully replicated on the running set.
+        val replicated = expected.isEmpty || (observations.values.forall(_ == "ready") && running.forall { index =>
+          val metadata = readMetadata(dataDirectories(index))
+          metadata.byName.get(TrafficTopic).exists(_.partitions.exists(p =>
+            p.partition == 0 && voters.contains(p.leaderId) && p.inSyncReplicas.toSet == voters))
+        })
+        if observations.values.forall(_ == "ready") && replicated then
+          if stableSince == 0L then stableSince = System.nanoTime()
+          if System.nanoTime() - stableSince >= TimeUnit.MILLISECONDS.toNanos(2L * timing.controllerHeartbeatMillis) then return
+        else stableSince = 0L
+        Thread.sleep(100L)
+      throw IllegalStateException(s"cluster did not converge to ISR $voters: $observations")
 
     def assertFeatures(active: Boolean): Unit =
       val deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos
