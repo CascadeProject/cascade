@@ -9,6 +9,44 @@ import java.util.concurrent.{CompletableFuture, LinkedBlockingQueue, TimeUnit}
 import javax.net.ssl.{SSLServerSocket, SSLSocket}
 
 final class PeerClientSuite extends munit.FunSuite:
+  test("controller heartbeats bypass a blocked shard force on the same peer") {
+    val server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
+    server.setSoTimeout(3000)
+    val client = PeerClient()
+    val target = ClusterNode(1, "127.0.0.1", server.getLocalPort)
+    val executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()
+    def call(api: Short) = executor.submit[Unit](() =>
+      client.call(target, api, Array.emptyByteArray, 5000).ensureFullyRead())
+    def respond(socket: java.net.Socket, api: Short): Unit =
+      socket.setSoTimeout(3000)
+      val input = DataInputStream(socket.getInputStream)
+      val frame = ByteCursor(input.readNBytes(input.readInt()))
+      assertEquals(frame.readShort(), api)
+      assertEquals(frame.readShort(), 0.toShort)
+      val output = DataOutputStream(socket.getOutputStream)
+      output.writeInt(4)
+      output.writeInt(frame.readInt())
+      output.flush()
+    try
+      val force = call(InternalApi.CoordinatorShardPrepare)
+      val shard = server.accept()
+      try
+        val heartbeat = call(InternalApi.ControllerHeartbeat)
+        val control = server.accept()
+        try
+          respond(control, InternalApi.ControllerHeartbeat)
+          heartbeat.get(3, TimeUnit.SECONDS)
+          assert(!force.isDone)
+          respond(shard, InternalApi.CoordinatorShardPrepare)
+          force.get(3, TimeUnit.SECONDS)
+        finally control.close()
+      finally shard.close()
+    finally
+      server.close()
+      executor.close()
+      client.close()
+  }
+
   test("ordered peer I/O and reconnects make progress on a single Java 21 carrier") {
     val executable = java.nio.file.Path.of(System.getProperty("java.home"), "bin",
       if System.getProperty("os.name").startsWith("Windows") then "java.exe" else "java")

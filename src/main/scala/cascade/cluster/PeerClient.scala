@@ -34,6 +34,9 @@ final class PeerClient(
       )
   private val correlations = AtomicInteger(1)
   private val connections = ConcurrentHashMap[ClusterNode, PeerConnection]()
+  // Shard writes wait for durable journal forces. They must not block lease
+  // renewal or election traffic behind a slow disk on the same peer.
+  private val shardConnections = ConcurrentHashMap[ClusterNode, PeerConnection]()
   private val closed = AtomicBoolean(false)
 
   override def call(node: ClusterNode, apiKey: Short, payload: Array[Byte], timeoutMillis: Int): ByteCursor =
@@ -62,16 +65,25 @@ final class PeerClient(
       timeoutMillis: Int
   ): ByteCursor =
     if closed.get() then throw IllegalStateException("peer client is closed")
-    val connection = connections.computeIfAbsent(node, target => PeerConnection(target, clientId, tlsClient))
+    val lane = apiKey match
+      case InternalApi.CoordinatorShardPrepare | InternalApi.CoordinatorShardDecide |
+          InternalApi.CoordinatorShardCommit | InternalApi.CoordinatorShardFinalize |
+          InternalApi.CoordinatorShardAbort | InternalApi.CoordinatorShardRecover |
+          InternalApi.CoordinatorDecisionQuery | InternalApi.CoordinatorStateQuery => shardConnections
+      case _ => connections
+    val connection = lane.computeIfAbsent(node, target => PeerConnection(target, clientId, tlsClient))
     if closed.get() then
-      if connections.remove(node, connection) then connection.close()
+      connection.close()
+      lane.remove(node, connection): Unit
       throw IllegalStateException("peer client is closed")
     connection.call(apiKey, apiVersion, payload, timeoutMillis, correlations.getAndIncrement())
 
   override def close(): Unit =
     if closed.compareAndSet(false, true) then
-      connections.values().asScala.foreach(_.close())
-      connections.clear()
+      Seq(connections, shardConnections).foreach { lane =>
+        lane.values().asScala.foreach(_.close())
+        lane.clear()
+      }
       tlsClient.foreach(_.close())
 
 private final class PeerConnection(
@@ -95,7 +107,7 @@ private final class PeerConnection(
       correlationId: Int
   ): ByteCursor = exchange.exclusive {
     if closed then throw IllegalStateException("peer connection is closed")
-    // Keep a single ordered lane per node. Invalidate a failed socket before a
+    // Keep exchanges ordered within each lane. Invalidate a failed socket before a
     // queued caller can read a late response or reconnect on an orphaned lane.
     try requestResponse(apiKey, apiVersion, payload, timeoutMillis, correlationId)
     catch
