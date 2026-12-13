@@ -185,6 +185,7 @@ object RollingUpgradeQualification:
     val clusterNodes = brokerPorts.zipWithIndex.map { case (port, index) => s"${index + 1}@127.0.0.1:$port" }.mkString(",")
     val processes = Array.fill[Option[BrokerProcess]](3)(None)
     val expected = ArrayBuffer.empty[String]
+    val timing = cascade.broker.BrokerConfig()
     val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build()
 
     def arguments(nodeId: Int): Seq[String] = Seq(
@@ -198,9 +199,9 @@ object RollingUpgradeQualification:
       "--controller-id", "1",
       "--default-replication-factor", "3",
       "--min-insync-replicas", "2",
-      "--peer-timeout-ms", "500",
-      "--controller-heartbeat-ms", "100",
-      "--controller-election-timeout-ms", "1000",
+      "--peer-timeout-ms", timing.peerTimeoutMillis.toString,
+      "--controller-heartbeat-ms", timing.controllerHeartbeatMillis.toString,
+      "--controller-election-timeout-ms", timing.controllerElectionTimeoutMillis.toString,
       "--flush-policy", "sync",
       "--operations-port", operationsPorts(nodeId - 1).toString
     )

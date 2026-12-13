@@ -102,7 +102,11 @@ object CoordinatorScaleQualification:
     val startedAt = Instant.now()
     val revision = currentRevision()
     val perIpLimit = connectionLimit(groupCount, persistent)
+    // This is a capacity run, not the accelerated fault-injection clock.
+    val timing = cascade.broker.BrokerConfig()
     val cluster = FaultCluster(3, recordCalls = false, maxConnectionsPerIp = perIpLimit, offsetBatch = batchConfig,
+      peerTimeoutMillis = timing.peerTimeoutMillis, heartbeatMillis = timing.controllerHeartbeatMillis,
+      electionTimeoutMillis = timing.controllerElectionTimeoutMillis,
       coordinatorPublication = publicationConfig,
       advertisedCapabilities = Option.when(coordinatorFormat == 11)(FaultCluster.Format11Capabilities))
     val executor = Executors.newFixedThreadPool(concurrency)
@@ -216,6 +220,7 @@ object CoordinatorScaleQualification:
       require(quorums.map(_.rejected).sum == 0L, "coordinator campaign exceeded shard quorum admission")
       require(quorums.map(_.store.pending).sum == 0, "coordinator campaign left prepared shard transactions")
       if coordinatorFormat == 12 then
+        require(quorums.forall(_.failed == 0L), s"failed shard quorum proposals: ${quorums.map(_.failed).sum}")
         require(quorums.map(_.committed).sum > 0L, "independent shard quorum path was not exercised")
         require(quorums.map(_.store.finalized).sum >= quorums.map(_.committed).sum * 2L,
           "acknowledged shard transactions did not retain majority finalize evidence")

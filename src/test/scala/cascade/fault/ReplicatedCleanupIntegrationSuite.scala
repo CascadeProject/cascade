@@ -20,7 +20,7 @@ final class ReplicatedCleanupIntegrationSuite extends FunSuite:
   test("all ISR replicas apply one committed cleanup boundary") {
     val cluster = cleanupCluster()
     try
-      cluster.startAll()
+      startReady(cluster)
       val admin = Admin.create(adminProperties(cluster.bootstrapServers))
       try
         admin.createTopics(java.util.List.of(NewTopic(Topic, 1, 3.toShort))).all().get(20, TimeUnit.SECONDS)
@@ -46,7 +46,7 @@ final class ReplicatedCleanupIntegrationSuite extends FunSuite:
   test("a missing ISR prepare acknowledgement blocks physical deletion until healing") {
     val cluster = cleanupCluster()
     try
-      cluster.startAll()
+      startReady(cluster)
       val admin = Admin.create(adminProperties(cluster.bootstrapServers))
       try
         admin.createTopics(java.util.List.of(NewTopic(Topic, 1, 3.toShort))).all().get(20, TimeUnit.SECONDS)
@@ -73,7 +73,7 @@ final class ReplicatedCleanupIntegrationSuite extends FunSuite:
   test("a new leader supersedes an uncommitted cleanup generation and repairs the returning replica") {
     val cluster = cleanupCluster()
     try
-      cluster.startAll()
+      startReady(cluster)
       val admin = Admin.create(adminProperties(cluster.bootstrapServers))
       try
         admin.createTopics(java.util.List.of(NewTopic(Topic, 1, 3.toShort))).all().get(20, TimeUnit.SECONDS)
@@ -109,6 +109,12 @@ final class ReplicatedCleanupIntegrationSuite extends FunSuite:
       finally admin.close(Duration.ofSeconds(5))
     finally cluster.close()
   }
+
+  private def startReady(cluster: FaultCluster): Unit =
+    cluster.startAll()
+    awaitCondition("initial controller lease and ready replicas") {
+      cluster.nodes.forall(node => cluster.broker(node.id).healthSnapshot.ready)
+    }
 
   private def cleanupCluster(): FaultCluster =
     FaultCluster(
