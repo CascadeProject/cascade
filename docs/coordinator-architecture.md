@@ -4,7 +4,7 @@ I moved coordinator writes off the metadata-controller log. Once every voter sup
 
 ## Layout
 
-I separate group IDs and transactional IDs before hashing them. The same text in the two namespaces can therefore have different owners and can never collide accidentally. Rendezvous hashing assigns each typed key to an available voter. The state itself is split into 64 group shards, 64 transaction shards, and one producer-ID allocator shard.
+From format 11 onward I route by typed shard ID. Group and transaction IDs with the same text belong to separate shards, though both may map to the same voter. During a mixed-version upgrade, formats 9 and 10 retain rendezvous hashing of the raw Kafka ID. The state itself is split into 64 group shards, 64 transaction shards, and one producer-ID allocator shard.
 
 Every touched shard has its own forced journal under `.cascade/coordinator-quorum/shard-NNN.log`. Frames carry a version, length bound, CRC32C, transaction ID, phase, and—only for prepare—the complete atomic delta. Startup truncates an incomplete final frame but rejects corruption inside the durable prefix.
 
@@ -45,6 +45,10 @@ Overlapping shard sets serialize. Disjoint shard sets can enter quorum replicati
 
 I export attempts, commits, failures, admission rejection, current and peak in-flight work, phase message counts, phase time, encoded record bytes, pending local transactions, journal records/bytes, force time, and torn-tail truncation through the broker snapshot and Prometheus endpoint. I treat any admission rejection, failed coordinator transaction, pending transaction that does not clear, or journal growth outside its planned storage budget as an operational signal.
 
+## CI qualification
+
+I run five format-12 scale cases with 1,000 groups each. They must use the independent quorum, retain majority finalization evidence, write the shard journals, and recover every acknowledged offset without a failed or rejected quorum transaction. The old controller publisher must stay idle. A separate `--coordinator-format 11` case advertises the previous capability ceiling and must demonstrate controller publication, journal deltas and peer delta transfers without independent quorum traffic. Both paths verify all three owners, failover, full restart, and admission bounds.
+
 ## Qualification result
 
 On 2026-09-12 I ran 1,000 simultaneously resident Kafka consumers with concurrency 32 and two measured rounds. The run completed 3,000 acknowledged offset writes, verified 1,000/1,000 final offsets, used all three owners, survived controller loss, and recovered after a full restart.
@@ -55,7 +59,7 @@ The measured write phase took 10.594 seconds: 283.180 writes/s, 104.998 ms p50, 
 
 This milestone closes the coordinator architecture items for certified recovery, bounded journals, cross-domain mutation isolation, shard readiness, activation reconciliation, and the format-12 source rolling gate. It does not replace external production qualification:
 
-- Each group image and each delivery image still serializes its own mutations. Removing those two remaining domain monitors requires a deeper partitioned state-store design and separate capacity evidence.
+- Each group image and each delivery image still serializes its own mutations. The reentrant locks allow virtual threads to park but do not partition the state store or increase write concurrency within a domain.
 - I still need dedicated Linux hardware campaigns for high-cardinality membership churn, transactional churn, long pauses, controller/voter changes, and multi-day steady state.
 - I still need physical device-loss and power-cut evidence. Process-kill and torn-tail tests cannot substitute for that gate.
 

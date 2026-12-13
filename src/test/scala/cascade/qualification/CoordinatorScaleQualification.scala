@@ -45,13 +45,14 @@ final case class CoordinatorScaleReport(
     quorumFinalizeMessages: Long = 0L, quorumAbortMessages: Long = 0L,
     quorumPhaseNanos: Long = 0L, quorumRecordBytes: Long = 0L,
     shardJournalRecords: Long = 0L, shardJournalBytes: Long = 0L,
-    shardJournalForceNanos: Long = 0L, shardJournalTruncatedBytes: Long = 0L
+    shardJournalForceNanos: Long = 0L, shardJournalTruncatedBytes: Long = 0L,
+    coordinatorFormat: Int = 12
 ):
   def json: String = batchingJson.dropRight(1) +
     s""", "snapshot_encoded_shards":$snapshotEncodedShards,"snapshot_reused_shards":$snapshotReusedShards,"snapshot_encoded_bytes":$snapshotEncodedBytes,"snapshot_preparation_nanos":$snapshotPreparationNanos,"publication_max_requests":$publicationMaxRequests,"publication_linger_ms":$publicationLingerMillis,"publication_batches":$publicationBatches,"publication_batch_requests":$publicationBatchRequests,"publication_committed_batches":$publicationCommittedBatches,"publication_committed_requests":$publicationCommittedRequests,"publication_conflicts":$publicationConflicts,"publication_failed":$publicationFailed,"publication_rejected":$publicationRejected,"publication_peak_requests":$publicationPeakRequests,"publication_peak_bytes":$publicationPeakBytes,"offset_read_snapshots":$offsetReadSnapshots,"offset_read_keys":$offsetReadKeys,"stable_offset_snapshots":$stableOffsetSnapshots,"transaction_visibility_snapshots":$transactionVisibilitySnapshots,"quorum_attempts":$quorumAttempts,"quorum_committed":$quorumCommitted,"quorum_failed":$quorumFailed,"quorum_rejected":$quorumRejected,"quorum_peak_inflight":$quorumPeakInflight,"quorum_prepare_messages":$quorumPrepareMessages,"quorum_decision_messages":$quorumDecisionMessages,"quorum_finalize_messages":$quorumFinalizeMessages,"quorum_abort_messages":$quorumAbortMessages,"quorum_phase_nanos":$quorumPhaseNanos,"quorum_record_bytes":$quorumRecordBytes,"shard_journal_records":$shardJournalRecords,"shard_journal_bytes":$shardJournalBytes,"shard_journal_force_nanos":$shardJournalForceNanos,"shard_journal_truncated_bytes":$shardJournalTruncatedBytes}"""
 
   private def baseJson: String =
-    f"""{"status":"passed","started_at":"$startedAt","revision":"$revision","release":"${cascade.BuildInfo.Version}","java_version":"${System.getProperty("java.version")}","available_processors":${Runtime.getRuntime.availableProcessors()},"groups":$groups,"concurrency":$concurrency,"rounds":$rounds,"verified":$verified,"writes":$writes,"write_seconds":$seconds%.3f,"writes_per_second":${writes / seconds}%.3f,"p50_ms":$p50Millis%.3f,"p95_ms":$p95Millis%.3f,"p99_ms":$p99Millis%.3f,"checkpoint_attempts":$checkpointAttempts,"checkpoint_failures":$checkpointFailures,"delta_bytes":$deltaBytes,"full_image_bytes":$fullImageBytes,"owner_ids":${owners.mkString("[", ",", "]")},"controller_failover":$controllerFailover,"restart_recovery":$restartRecovery,"journal_delta_bytes":$journalDeltaBytes,"journal_full_bytes":$journalFullBytes,"journal_checkpoint_bytes":$journalCheckpointBytes,"replication_delta_bytes":$replicationDeltaBytes,"replication_full_bytes":$replicationFullBytes,"replication_fallbacks":$replicationFallbacks}"""
+    f"""{"status":"passed","coordinator_format":$coordinatorFormat,"started_at":"$startedAt","revision":"$revision","release":"${cascade.BuildInfo.Version}","java_version":"${System.getProperty("java.version")}","available_processors":${Runtime.getRuntime.availableProcessors()},"groups":$groups,"concurrency":$concurrency,"rounds":$rounds,"verified":$verified,"writes":$writes,"write_seconds":$seconds%.3f,"writes_per_second":${writes / seconds}%.3f,"p50_ms":$p50Millis%.3f,"p95_ms":$p95Millis%.3f,"p99_ms":$p99Millis%.3f,"checkpoint_attempts":$checkpointAttempts,"checkpoint_failures":$checkpointFailures,"delta_bytes":$deltaBytes,"full_image_bytes":$fullImageBytes,"owner_ids":${owners.mkString("[", ",", "]")},"controller_failover":$controllerFailover,"restart_recovery":$restartRecovery,"journal_delta_bytes":$journalDeltaBytes,"journal_full_bytes":$journalFullBytes,"journal_checkpoint_bytes":$journalCheckpointBytes,"replication_delta_bytes":$replicationDeltaBytes,"replication_full_bytes":$replicationFullBytes,"replication_fallbacks":$replicationFallbacks}"""
 
   private def batchingJson: String = baseJson.dropRight(1) +
     f""", "client_lifecycle":"$clientLifecycle","clients_created":$clientsCreated,"warmup_writes":${if clientLifecycle == "persistent" then groups else 0},"warmup_seconds":$warmupSeconds%.3f,"object_written_bytes":$objectWrittenBytes,"objects_written":$objectsWritten,"objects_reused":$objectsReused,"object_reclaimed_bytes":$objectReclaimedBytes,"object_stored_bytes":$objectStoredBytes,"max_connections_per_ip":$maxConnectionsPerIp,"rejected_connections":$rejectedConnections,"batch_max_requests":$batchMaxRequests,"batch_linger_ms":$batchLingerMillis,"batches":$batches,"batched_requests":$batchedRequests,"batch_failed":$batchFailed,"batch_rejected":$batchRejected,"batch_peak_requests":$batchPeakRequests,"batch_peak_bytes":$batchPeakBytes}"""
@@ -66,7 +67,8 @@ object CoordinatorScaleQualification:
     val pairs = arguments.grouped(2).map(a => a(0) -> a(1)).toVector
     require(pairs.map(_._1).distinct.size == pairs.size, "duplicate option")
     require(pairs.forall(p => Set("--groups", "--concurrency", "--rounds", "--report", "--client-lifecycle",
-      "--batch-max-requests", "--batch-linger-ms", "--publication-max-requests", "--publication-linger-ms")(p._1)), "unknown option")
+      "--batch-max-requests", "--batch-linger-ms", "--publication-max-requests", "--publication-linger-ms",
+      "--coordinator-format")(p._1)), "unknown option")
     val options = pairs.toMap
     val path = Path.of(options.getOrElse("--report", "artifacts/coordinator-scale.json")).toAbsolutePath
     Files.createDirectories(path.getParent)
@@ -79,7 +81,8 @@ object CoordinatorScaleQualification:
           lingerMillis = options.getOrElse("--batch-linger-ms", "2").toLong),
         publicationConfig = CoordinatorPublicationConfig(
           maxRequests = options.getOrElse("--publication-max-requests", "64").toInt,
-          lingerMillis = options.getOrElse("--publication-linger-ms", "2").toLong))
+          lingerMillis = options.getOrElse("--publication-linger-ms", "2").toLong),
+        coordinatorFormat = options.getOrElse("--coordinator-format", "12").toInt)
       Files.writeString(path, result.json + "\n")
       println(s"COORDINATOR_SCALE_RESULT ${result.json}")
     catch
@@ -89,7 +92,9 @@ object CoordinatorScaleQualification:
 
   def run(groupCount: Int, concurrency: Int, rounds: Int, persistent: Boolean = false,
       batchConfig: OffsetBatchConfig = OffsetBatchConfig(),
-      publicationConfig: CoordinatorPublicationConfig = CoordinatorPublicationConfig()): CoordinatorScaleReport =
+      publicationConfig: CoordinatorPublicationConfig = CoordinatorPublicationConfig(),
+      coordinatorFormat: Int = 12): CoordinatorScaleReport =
+    require(Set(11, 12)(coordinatorFormat), "coordinator format must be 11 or 12")
     require(groupCount >= 3 && groupCount <= 100000, "groups must be between 3 and 100000")
     require(concurrency > 0 && concurrency <= 64, "concurrency must be between 1 and 64")
     require(rounds > 0 && rounds <= 100, "rounds must be between 1 and 100")
@@ -98,7 +103,8 @@ object CoordinatorScaleQualification:
     val revision = currentRevision()
     val perIpLimit = connectionLimit(groupCount, persistent)
     val cluster = FaultCluster(3, recordCalls = false, maxConnectionsPerIp = perIpLimit, offsetBatch = batchConfig,
-      coordinatorPublication = publicationConfig)
+      coordinatorPublication = publicationConfig,
+      advertisedCapabilities = Option.when(coordinatorFormat == 11)(FaultCluster.Format11Capabilities))
     val executor = Executors.newFixedThreadPool(concurrency)
     val partition = TopicPartition("coordinator-qualification", 0)
     val latencies = new java.util.concurrent.ConcurrentLinkedQueue[Long]()
@@ -160,6 +166,10 @@ object CoordinatorScaleQualification:
       awaitReady(cluster, cluster.nodes.map(_.id).toSet, Duration.ofSeconds(30L))
       CoordinatorProbe.activate(cluster.bootstrapServers)
       val controller = CoordinatorProbe.controller(cluster.nodes)
+      val activated = CoordinatorProbe.snapshot(controller)._3.featureLevels
+      require(activated.contains(cascade.cluster.ClusterFeature.ShardObjectStorage) &&
+        activated.contains(cascade.cluster.ClusterFeature.IndependentCoordinator) == (coordinatorFormat == 12),
+        s"unexpected coordinator features for format $coordinatorFormat: $activated")
       if persistent then
         enter("warmup")
         write(cluster.bootstrapServers, 0, 1)
@@ -205,10 +215,17 @@ object CoordinatorScaleQualification:
       require(admissionRejections == 0L, s"coordinator capacity campaign hit connection admission: $admissionRejections")
       require(quorums.map(_.rejected).sum == 0L, "coordinator campaign exceeded shard quorum admission")
       require(quorums.map(_.store.pending).sum == 0, "coordinator campaign left prepared shard transactions")
-      require(quorums.map(_.committed).sum > 0L, "independent shard quorum path was not exercised")
-      require(quorums.map(_.store.finalized).sum >= quorums.map(_.committed).sum * 2L,
-        "acknowledged shard transactions did not retain majority finalize evidence")
-      require(quorums.map(_.store.journalBytes).sum > 0L, "independent shard journal path was not exercised")
+      if coordinatorFormat == 12 then
+        require(quorums.map(_.committed).sum > 0L, "independent shard quorum path was not exercised")
+        require(quorums.map(_.store.finalized).sum >= quorums.map(_.committed).sum * 2L,
+          "acknowledged shard transactions did not retain majority finalize evidence")
+        require(quorums.map(_.store.journalBytes).sum > 0L, "independent shard journal path was not exercised")
+        require(publications.forall(_.batches == 0L), "unexpected legacy publication on the independent path")
+      else
+        require(quorums.forall(_.attempts == 0L), "unexpected independent shard proposal on format 11")
+        require(publications.map(_.committedRequests).sum > 0L, "controller publication path was not exercised")
+        require(metrics.exists(_.metadataJournal.deltaBytes > 0L) && metrics.exists(_.metadataTransfers.deltaBytes > 0L),
+          "format 11 did not exercise journal and replication deltas")
       // Restart every process from its existing disk, including the controller that missed the last phase.
       enter("full-restart")
       survivors.foreach(n => cluster.stop(n.id))
@@ -248,7 +265,7 @@ object CoordinatorScaleQualification:
         quorums.map(_.finalizeMessages).sum, quorums.map(_.abortMessages).sum,
         quorums.map(_.phaseNanos).sum, quorums.map(_.recordBytes).sum,
         quorums.map(_.store.journalRecords).sum, quorums.map(_.store.journalBytes).sum,
-        quorums.map(_.store.forceNanos).sum, quorums.map(_.store.truncatedBytes).sum)
+        quorums.map(_.store.forceNanos).sum, quorums.map(_.store.truncatedBytes).sum, coordinatorFormat)
     catch
       case scala.util.control.NonFatal(error) =>
         System.err.println(s"COORDINATOR_SCALE_FAILURE phase=$phase")

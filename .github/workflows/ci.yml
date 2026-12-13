@@ -119,11 +119,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { lifecycle: churn, concurrency: 8, batch: 64, linger: 2 }
-          - { lifecycle: persistent, concurrency: 8, batch: 1, linger: 0 }
-          - { lifecycle: persistent, concurrency: 8, batch: 64, linger: 2 }
-          - { lifecycle: persistent, concurrency: 32, batch: 1, linger: 0 }
-          - { lifecycle: persistent, concurrency: 32, batch: 64, linger: 2 }
+          - { lifecycle: churn, concurrency: 8, batch: 64, linger: 2, format: 12 }
+          - { lifecycle: persistent, concurrency: 8, batch: 1, linger: 0, format: 12 }
+          - { lifecycle: persistent, concurrency: 8, batch: 64, linger: 2, format: 12 }
+          - { lifecycle: persistent, concurrency: 32, batch: 1, linger: 0, format: 12 }
+          - { lifecycle: persistent, concurrency: 32, batch: 64, linger: 2, format: 12 }
+          - { lifecycle: persistent, concurrency: 8, batch: 64, linger: 2, format: 11 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -134,20 +135,27 @@ jobs:
           java-version: "21"
           cache: sbt
       - name: Qualify coordinator writes, acknowledged reads, failover, and restart
+        env:
+          COORDINATOR_FORMAT: ${{ matrix.format }}
         run: |
           chmod +x sbt
-          ./sbt "Test / runMain cascade.qualification.CoordinatorScaleQualification --groups 1000 --concurrency ${{ matrix.concurrency }} --rounds 2 --client-lifecycle ${{ matrix.lifecycle }} --batch-max-requests ${{ matrix.batch }} --batch-linger-ms ${{ matrix.linger }} --publication-max-requests 64 --publication-linger-ms 2 --report artifacts/coordinator-scale.json"
-          jq -e '.status == "passed" and .verified == 1000 and .writes == 3000 and .controller_failover and .restart_recovery and (.owner_ids | length) == 3 and .delta_bytes < .full_image_bytes and .journal_delta_bytes > 0 and .replication_delta_bytes > 0' artifacts/coordinator-scale.json
+          ./sbt "Test / runMain cascade.qualification.CoordinatorScaleQualification --coordinator-format $COORDINATOR_FORMAT --groups 1000 --concurrency ${{ matrix.concurrency }} --rounds 2 --client-lifecycle ${{ matrix.lifecycle }} --batch-max-requests ${{ matrix.batch }} --batch-linger-ms ${{ matrix.linger }} --publication-max-requests 64 --publication-linger-ms 2 --report artifacts/coordinator-scale.json"
+          jq -e --argjson format "$COORDINATOR_FORMAT" '.status == "passed" and .coordinator_format == $format and .verified == 1000 and .writes == 3000 and .controller_failover and .restart_recovery and .owner_ids == [1,2,3] and .delta_bytes > 0 and .delta_bytes < .full_image_bytes' artifacts/coordinator-scale.json
           jq -e '.object_written_bytes > 0 and .objects_written > 0 and .rejected_connections == 0 and (if .client_lifecycle == "persistent" then .clients_created == .groups and .warmup_writes == .groups else .clients_created > .groups end)' artifacts/coordinator-scale.json
           jq -e '.batch_rejected == 0 and .batch_peak_requests <= 1024 and .batch_peak_bytes <= 16777216 and (if .batch_max_requests == 1 then .batches == .batched_requests else .batches < .batched_requests end)' artifacts/coordinator-scale.json
           jq -e '.snapshot_encoded_shards > 0 and .snapshot_reused_shards > .snapshot_encoded_shards and .snapshot_encoded_bytes > 0 and .snapshot_preparation_nanos > 0' artifacts/coordinator-scale.json
-          jq -e '.publication_rejected == 0 and .publication_batches > 0 and .publication_batch_requests >= .publication_committed_requests and .publication_peak_requests <= 1024 and .publication_peak_bytes <= 67108864' artifacts/coordinator-scale.json
+          jq -e '.publication_rejected == 0 and .publication_batch_requests >= .publication_committed_requests and .publication_peak_requests <= 1024 and .publication_peak_bytes <= 67108864' artifacts/coordinator-scale.json
+          if [[ "$COORDINATOR_FORMAT" == 11 ]]; then
+            jq -e '.journal_delta_bytes > 0 and .replication_delta_bytes > 0 and .publication_batches > 0 and .publication_committed_requests > 0 and .quorum_attempts == 0' artifacts/coordinator-scale.json
+          else
+            jq -e '.publication_batches == 0 and .quorum_committed > 0 and .quorum_failed == 0 and .quorum_rejected == 0 and .quorum_peak_inflight <= 256 and .quorum_finalize_messages >= (.quorum_committed * 2) and .shard_journal_records > 0 and .shard_journal_bytes > 0 and .shard_journal_truncated_bytes == 0' artifacts/coordinator-scale.json
+          fi
           jq -e '.offset_read_snapshots >= (.groups * 2) and .offset_read_keys >= (.groups * 2) and .stable_offset_snapshots >= 0 and .transaction_visibility_snapshots >= 0' artifacts/coordinator-scale.json
       - name: Archive coordinator qualification evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: coordinator-scale-evidence-${{ matrix.lifecycle }}-${{ matrix.concurrency }}-batch-${{ matrix.batch }}
+          name: coordinator-scale-evidence-format${{ matrix.format }}-${{ matrix.lifecycle }}-${{ matrix.concurrency }}-batch-${{ matrix.batch }}
           path: artifacts/coordinator-scale.json
           if-no-files-found: warn
 

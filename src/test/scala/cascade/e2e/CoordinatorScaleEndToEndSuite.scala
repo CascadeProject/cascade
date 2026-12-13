@@ -5,6 +5,17 @@ import munit.FunSuite
 
 final class CoordinatorScaleEndToEndSuite extends FunSuite:
   override val munitTimeout = scala.concurrent.duration.Duration(120, "seconds")
+  test("format 11 retains controller publication and delta journal evidence") {
+    val report = CoordinatorScaleQualification.run(60, 6, 2, coordinatorFormat = 11)
+    assertEquals(report.verified, 60)
+    assertEquals(report.writes, 180)
+    assert(report.controllerFailover && report.restartRecovery)
+    assert(report.publicationBatches > 0L && report.publicationCommittedRequests > 0L)
+    assert(report.journalDeltaBytes > 0L && report.replicationDeltaBytes > 0L)
+    assertEquals(report.quorumAttempts, 0L)
+    assert(report.json.contains("\"coordinator_format\":11"))
+  }
+
   test("concurrent Kafka groups preserve exact offsets across owner loss and full restart") {
     val report = CoordinatorScaleQualification.run(60, 6, 2)
     assertEquals(report.verified, 60)
@@ -20,4 +31,6 @@ final class CoordinatorScaleEndToEndSuite extends FunSuite:
     assert(report.shardJournalBytes > 0L, report)
     assertEquals(report.shardJournalTruncatedBytes, 0L)
     assert(report.json.contains("\"quorum_committed\""))
+    assert(report.json.contains("\"coordinator_format\":12"))
+    assertEquals(report.publicationBatches, 0L)
   }
