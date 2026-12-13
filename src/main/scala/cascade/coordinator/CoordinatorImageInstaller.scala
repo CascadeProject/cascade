@@ -22,8 +22,8 @@ final class CoordinatorImageInstaller(install: CoordinatorMetadata => Unit) exte
 
   override def close(): Unit =
     if closed.compareAndSet(false, true) then
-      worker.interrupt()
-      worker.join(5000L)
+      ready.release()
+      worker.join()
       pending.set(null)
 
   private def run(): Unit =

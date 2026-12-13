@@ -676,10 +676,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
 
   override def close(): Unit =
     if closed.compareAndSet(false, true) then
-      monitor.foreach { executor =>
-        executor.shutdownNow(): Unit
-        executor.awaitTermination(5L, TimeUnit.SECONDS): Unit
-      }
+      monitor.foreach(_.close())
       coordinatorPublisher.foreach(_.close())
       coordinatorShardQuorum.foreach(_.close())
       peerExecutor.shutdownNow(): Unit

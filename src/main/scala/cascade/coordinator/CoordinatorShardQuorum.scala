@@ -188,8 +188,7 @@ final class CoordinatorShardQuorum(
 
   override def close(): Unit =
     if closed.compareAndSet(false, true) then
-      resolver.shutdownNow(): Unit
-      resolver.awaitTermination(5L, TimeUnit.SECONDS): Unit
+      resolver.close()
       store.close()
 
   private def acquireAdmission(): Boolean =

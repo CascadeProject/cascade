@@ -102,8 +102,7 @@ final class CoordinatorStateMachine(
 
   override def close(): Unit =
     if closed.compareAndSet(false, true) then
-      expirationExecutor.shutdownNow(): Unit
-      expirationExecutor.awaitTermination(5L, TimeUnit.SECONDS): Unit
+      expirationExecutor.close()
 
   private def install(metadata: CoordinatorMetadata): Unit =
     val selected = stateLock.exclusive(selectLatest(metadata).nonEmpty)

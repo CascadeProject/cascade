@@ -520,10 +520,7 @@ final class DeliveryCoordinator(
 
   override def close(): Unit =
     if closed.compareAndSet(false, true) then
-      expirationExecutor.foreach { executor =>
-        executor.shutdownNow(): Unit
-        executor.awaitTermination(5L, TimeUnit.SECONDS): Unit
-      }
+      expirationExecutor.foreach(_.close())
       store.close()
 
   private def validateBatchSequence(
