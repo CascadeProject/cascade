@@ -46,10 +46,30 @@ final class ClusterComponentsSuite extends FunSuite:
       Some(nodes.head),
       membership,
       unavailableBrokerIds = Set(1, 2),
-      shardingEnabled = true,
-      failoverEnabled = true
+      features = PeerCapabilities.Current.featureLevels
     )
     assertEquals(selected, Some(nodes(2)))
+  }
+
+  test("format 9 and 10 keep raw Kafka keys until every voter activates shard routing") {
+    val format9 = Map(
+      ClusterFeature.CoordinatorSharding -> 1.toShort,
+      ClusterFeature.CoordinatorFailover -> 1.toShort,
+      ClusterFeature.CoordinatorDeltas -> 1.toShort
+    )
+    val format10 = format9.updated(ClusterFeature.IncrementalCoordinator, 1.toShort)
+    val format11 = format10.updated(ClusterFeature.ShardObjectStorage, 1.toShort)
+    val keys = Vector(CoordinatorKey.group("rolling-progress"), CoordinatorKey.transaction("rolling-progress"))
+    def route(key: CoordinatorKey, features: Map[String, Short]) =
+      CoordinatorRouter.owner(key, true, nodes(2), Some(nodes.head), membership, Set.empty, features)
+    val legacy = CoordinatorRouting.owner("rolling-progress", nodes)
+    assertNotEquals(legacy, CoordinatorRouting.owner(keys.head.routingKey, nodes))
+    keys.foreach { key =>
+      assertEquals(route(key, format9), legacy)
+      assertEquals(route(key, format10), legacy)
+      assertEquals(route(key, format11), CoordinatorRouting.owner(key.routingKey, nodes))
+      assertEquals(route(key, Map.empty), Some(nodes.head))
+    }
   }
 
   test("partition leadership promotes a surviving ISR member") {

@@ -194,15 +194,15 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
     coordinatorNode(CoordinatorKey.group(key))
 
   def coordinatorNode(key: CoordinatorKey): Option[ClusterNode] =
+    val image = current
     CoordinatorRouter.owner(
       key,
       enabled,
       localNode,
-      controllerNode,
-      effectiveMembership,
-      current.unavailableBrokerIds,
-      supportsFeature(ClusterFeature.CoordinatorSharding),
-      supportsFeature(ClusterFeature.CoordinatorFailover)
+      brokerMembership.knownNode(image, electedControllerId),
+      brokerMembership.effective(image),
+      image.unavailableBrokerIds,
+      image.featureLevels
     )
 
   def supportsFeature(name: String, minimumLevel: Short = 1): Boolean =
