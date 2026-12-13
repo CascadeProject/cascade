@@ -1,7 +1,7 @@
 package cascade.cluster
 
 import cascade.coordinator.CoordinatorProbe
-import cascade.fault.FaultCluster
+import cascade.fault.{FaultCluster, FaultSelector, PeerPause}
 import cascade.protocol.{ByteCursor, Errors}
 import java.util.concurrent.{CountDownLatch, Executors, TimeUnit}
 import munit.FunSuite
@@ -13,6 +13,8 @@ final class MetadataHeartbeatPublicationSuite extends FunSuite:
     val publisher = Executors.newSingleThreadExecutor()
     val persisted = CountDownLatch(2)
     val release = CountDownLatch(1)
+    val heartbeatStarted = CountDownLatch(1)
+    val sendHeartbeat = CountDownLatch(1)
     val aheadHeartbeat = CountDownLatch(1)
     try
       cluster.startAll()
@@ -20,6 +22,15 @@ final class MetadataHeartbeatPublicationSuite extends FunSuite:
       val controller = CoordinatorProbe.controller(cluster.nodes)
       val (term, _, base) = CoordinatorProbe.snapshot(controller)
       val (delta, expected) = MetadataDeltaFixture.update(base, "publication-race", 42L)
+      // Start a fresh heartbeat round first. Otherwise a pre-publication round
+      // can already be waiting for the mutation lock with two stale responses,
+      // and the ahead heartbeat only arrives after the proposal has timed out.
+      val follower = cluster.nodes.find(_.id != controller.id).get
+      cluster.faults.pause(PeerPause(
+        FaultSelector(controller.id, follower.id, Some(InternalApi.ControllerHeartbeat)),
+        heartbeatStarted, sendHeartbeat, 10000L
+      ))
+      assert(heartbeatStarted.await(5L, TimeUnit.SECONDS), "one heartbeat RPC must be in flight")
       cluster.faults.observeReplies { (call, bytes) =>
         if call.sourceId == controller.id && call.apiKey == InternalApi.MetadataDeltaCommit then
           persisted.countDown()
@@ -37,6 +48,7 @@ final class MetadataHeartbeatPublicationSuite extends FunSuite:
         override def call(): Short = CoordinatorProbe.commit(controller, delta.change)
       )
       assert(persisted.await(5L, TimeUnit.SECONDS), "followers must persist before releasing their acknowledgements")
+      sendHeartbeat.countDown()
       assert(aheadHeartbeat.await(5L, TimeUnit.SECONDS), "a heartbeat must observe the unpublished follower position")
       // ReentrantLock parks the monitor thread. Check the actual owner as well as the
       // waiter's stack so an unrelated heartbeat wait cannot satisfy the barrier.
@@ -47,8 +59,11 @@ final class MetadataHeartbeatPublicationSuite extends FunSuite:
           thread.getStackTrace.exists(_.getMethodName == "sendHeartbeats")
       }
       val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5L)
-      while !reconciliationBlocked && System.nanoTime() < deadline do Thread.sleep(5L)
-      assert(reconciliationBlocked, "the heartbeat must reconcile only after the proposal releases the mutation lock")
+      var blocked = reconciliationBlocked
+      while !blocked && !result.isDone && System.nanoTime() < deadline do
+        Thread.sleep(5L)
+        blocked = reconciliationBlocked
+      assert(blocked, "the heartbeat must reconcile only after the proposal releases the mutation lock")
       assertEquals(CoordinatorProbe.snapshot(controller)._2, controller.id)
       release.countDown()
       assertEquals(result.get(10L, TimeUnit.SECONDS), Errors.None)
@@ -57,6 +72,7 @@ final class MetadataHeartbeatPublicationSuite extends FunSuite:
       assertEquals(committedController, controller.id)
       assertEquals(committed.coordinator, expected.coordinator)
     finally
+      sendHeartbeat.countDown()
       release.countDown()
       cluster.faults.heal()
       publisher.shutdownNow(): Unit
