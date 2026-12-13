@@ -27,7 +27,11 @@ if ($workingTreeChanges.Count -gt 0) {
 $sbtVersion = ((Get-Content -LiteralPath (Join-Path $repository 'project/build.properties') -Raw).Trim() -split '=', 2)[1]
 $launcherDirectory = Join-Path $repository '.tools'
 $launcher = Join-Path $launcherDirectory "sbt-launch-$sbtVersion.jar"
-if (-not (Test-Path -LiteralPath $launcher)) {
+if (-not $IsWindows) {
+    # Use the same verified launcher and cache as the other CI jobs, including for old checkouts.
+    $launcher = & sh (Join-Path $repository 'sbt') --print-launcher
+    if ($LASTEXITCODE -ne 0) { throw 'Could not verify the sbt launcher.' }
+} elseif (-not (Test-Path -LiteralPath $launcher)) {
     New-Item -ItemType Directory -Path $launcherDirectory -Force | Out-Null
     $launcherUri = "https://repo.maven.apache.org/maven2/org/scala-sbt/sbt-launch/$sbtVersion/sbt-launch-$sbtVersion.jar"
     Invoke-WebRequest -Uri $launcherUri -OutFile $launcher
