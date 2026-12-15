@@ -17,6 +17,7 @@ lazy val root = (project in file("."))
     Test / fork := true,
     Test / parallelExecution := false,
     Test / javaOptions += "-Dorg.slf4j.simpleLogger.defaultLogLevel=warn",
+    Test / run / javaOptions ++= sys.env.get("CASCADE_SOAK_HEAP_MIB").map(mib => s"-Xmx${mib.toInt}m").toSeq,
     coverageHighlighting := true,
     coverageOutputCobertura := true,
     coverageOutputHTML := true,

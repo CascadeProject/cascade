@@ -47,11 +47,12 @@ final case class SoakReport(
     tenants: Int,
     revision: String,
     counters: SoakCounters,
-    failure: Option[String] = None
+    failure: Option[String] = None,
+    resources: SoakResourceStats = SoakResourceStats()
 ):
   def records: Long = counters.records
   def cycles: Long = counters.cycles
-  def peakHeapBytes: Long = counters.peakHeapBytes
+  def peakHeapBytes: Long = math.max(counters.peakHeapBytes, resources.peakHeapBytes)
   def mismatches: Long = counters.mismatches
 
   def passed: Boolean =
@@ -83,7 +84,12 @@ final case class SoakReport(
       "authentication_successes" -> counters.authenticationSuccesses.toString,
       "authentication_failures" -> counters.authenticationFailures.toString,
       "authenticated_tenants" -> counters.authenticatedTenants.toString,
-      "peak_heap_bytes" -> counters.peakHeapBytes.toString,
+      "peak_heap_bytes" -> peakHeapBytes.toString,
+      "heap_limit_bytes" -> resources.heapLimitBytes.toString,
+      "peak_data_bytes" -> resources.peakDataBytes.toString,
+      "data_budget_bytes" -> resources.dataBudgetBytes.toString,
+      "minimum_observed_free_bytes" -> resources.minimumObservedFreeBytes.toString,
+      "minimum_required_free_bytes" -> resources.minimumRequiredFreeBytes.toString,
       "restart_verified" -> counters.restartVerified.toString,
       "failure" -> failure.map(quote).getOrElse("null")
     )

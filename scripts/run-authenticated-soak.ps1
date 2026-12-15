@@ -24,6 +24,14 @@ param(
   [int]$AbortEveryCycles = 7,
   [ValidateRange(1024, 9223372036854775807)]
   [long]$QuotaBytesPerSecond = 16777216,
+  [ValidateRange(1, 2147483647)]
+  [int]$MinFreeMiB = 2048,
+  [ValidateRange(1, 2147483647)]
+  [int]$MaxDataMiB = 8192,
+  [ValidateRange(0, 60000)]
+  [int]$MinCycleMillis = 0,
+  [ValidateRange(256, 65536)]
+  [int]$HeapMiB = 1536,
   [switch]$AllowDirtyTree,
   [switch]$KeepData
 )
@@ -33,6 +41,9 @@ Set-StrictMode -Version Latest
 
 $projectRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $evidence = [System.IO.Path]::GetFullPath($EvidenceDirectory)
+if ($evidence -match '[\x00-\x1f";]' -or ($env:OS -eq "Windows_NT" -and $evidence -match '[&|<>^%!]')) {
+  throw "Evidence directory contains unsupported launcher metacharacters."
+}
 if (Test-Path -LiteralPath $evidence) {
   throw "Evidence directory already exists: $evidence"
 }
@@ -42,10 +53,27 @@ $report = Join-Path $evidence "result.json"
 $log = Join-Path $evidence "runner.log"
 $environment = Join-Path $evidence "environment.json"
 $data = Join-Path $evidence "broker-data"
-$durationSeconds = if ($DurationSeconds -gt 0) { $DurationSeconds } else { [checked]($DurationHours * 3600) }
+$durationSeconds = if ($DurationSeconds -gt 0) { $DurationSeconds } else { [long]$DurationHours * 3600 }
+$minimumFreeBytes = [long]$MinFreeMiB * 1MB
+$maxDataBytes = [long]$MaxDataMiB * 1MB
+$logLimit = 8MB
+
+function Get-EvidenceFreeBytes {
+  $comparison = if ($env:OS -eq "Windows_NT") { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+  $separator = [IO.Path]::DirectorySeparatorChar
+  $drive = [IO.DriveInfo]::GetDrives() |
+    Where-Object { ($evidence + $separator).StartsWith($_.Name.TrimEnd($separator) + $separator, $comparison) } |
+    Sort-Object -Property { $_.Name.Length } -Descending | Select-Object -First 1
+  if ($null -eq $drive) { throw "Cannot determine available space for the evidence directory." }
+  return $drive.AvailableFreeSpace
+}
 
 Push-Location $projectRoot
 try {
+  $evidenceFreeBytes = Get-EvidenceFreeBytes
+  if ($evidenceFreeBytes -lt ($minimumFreeBytes + 2 * $logLimit + 1MB)) {
+    throw "Insufficient space on evidence volume for the requested reserve and bounded logs."
+  }
   $revision = (& git rev-parse HEAD).Trim()
   if ($LASTEXITCODE -ne 0 -or $revision -notmatch '^[0-9a-f]{40}$') {
     throw "Unable to resolve the source revision"
@@ -72,8 +100,14 @@ try {
     os = [System.Runtime.InteropServices.RuntimeInformation]::OSDescription
     architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
     logical_processors = [Environment]::ProcessorCount
-    duration_hours = $DurationHours
+    duration_hours = $durationSeconds / 3600.0
     duration_seconds = $durationSeconds
+    minimum_free_bytes = $minimumFreeBytes
+    max_data_bytes = $maxDataBytes
+    min_cycle_millis = $MinCycleMillis
+    heap_mib = $HeapMiB
+    evidence_free_bytes_at_start = $evidenceFreeBytes
+    runner_log_limit_bytes_per_file = $logLimit
     tenants = $Tenants
     records_per_cycle = $RecordsPerCycle
     payload_bytes = $PayloadBytes
@@ -97,15 +131,50 @@ try {
     " --tls-rotation-after-seconds $TlsRotationAfterSeconds" +
     " --abort-every-cycles $AbortEveryCycles" +
     " --quota-bytes-per-second $QuotaBytesPerSecond" +
+    " --minimum-free-bytes $minimumFreeBytes" +
+    " --max-data-bytes $maxDataBytes" +
+    " --min-cycle-millis $MinCycleMillis" +
     " --report `"$report`""
   if ($KeepData) { $task += " --data-dir `"$data`" --keep-data" }
 
   $sbt = if ($env:OS -eq "Windows_NT") { Join-Path $projectRoot "sbt.bat" } else { Join-Path $projectRoot "sbt" }
+  # Windows PowerShell and .bat launchers use legacy native argument passing.
+  if ($env:OS -eq "Windows_NT") {
+    $task = $task.Replace('\', '/').Replace('"', '\"')
+  }
   $previousErrorAction = $ErrorActionPreference
-  $ErrorActionPreference = "Continue"
-  & $sbt $task 2>&1 | Tee-Object -LiteralPath $log
-  $soakExitCode = $LASTEXITCODE
-  $ErrorActionPreference = $previousErrorAction
+  $previousHeap = $env:CASCADE_SOAK_HEAP_MIB
+  $utf8 = [Text.UTF8Encoding]::new($false)
+  $writer = [IO.StreamWriter]::new($log, $false, $utf8)
+  try {
+    $env:CASCADE_SOAK_HEAP_MIB = [string]$HeapMiB
+    $writer.AutoFlush = $true
+    # Windows PowerShell sends redirected native stderr through the error stream.
+    # Only tolerate those messages, never a failed log write or rotation.
+    $ErrorActionPreference = "Continue"
+    & $sbt $task 2>&1 | ForEach-Object {
+      $line = [string]$_
+      if ($line.Length -gt 65536) { $line = $line.Substring(0, 65536) + ' [truncated]' }
+      try {
+        if ($writer.BaseStream.Position + $utf8.GetByteCount($line) + 2 -gt $logLimit) {
+          $writer.Dispose()
+          [IO.File]::Delete("$log.1")
+          [IO.File]::Move($log, "$log.1")
+          $writer = [IO.StreamWriter]::new($log, $false, $utf8)
+          $writer.AutoFlush = $true
+        }
+        $writer.WriteLine($line)
+      } catch {
+        throw "Cannot write the bounded soak log: $($_.Exception.Message)"
+      }
+      Write-Output $line
+    }
+    $soakExitCode = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $previousErrorAction
+    $env:CASCADE_SOAK_HEAP_MIB = $previousHeap
+    $writer.Dispose()
+  }
   if ($soakExitCode -ne 0) {
     throw "Authenticated soak process failed with exit code $soakExitCode"
   }
@@ -117,8 +186,29 @@ try {
   if ($result.status -ne "passed") { throw "Authenticated soak result is not passed" }
   if ($result.profile -ne "authenticated-cluster") { throw "Unexpected soak profile: $($result.profile)" }
   if ([long]$result.configured_duration_seconds -ne $durationSeconds) { throw "Soak duration evidence does not match the request" }
+  foreach ($field in @("heap_limit_bytes", "peak_heap_bytes", "data_budget_bytes", "peak_data_bytes",
+                       "minimum_required_free_bytes", "minimum_observed_free_bytes")) {
+    $property = $result.PSObject.Properties[$field]
+    if ($null -eq $property -or ($property.Value -isnot [long] -and $property.Value -isnot [int]) -or $property.Value -le 0) {
+      throw "Missing or invalid resource evidence: $field"
+    }
+  }
+  # Allow the JVM to round odd MiB requests up to the next 2 MiB boundary.
+  $maxHeapBytes = [long]($HeapMiB + ($HeapMiB % 2)) * 1MB
+  if ($result.heap_limit_bytes -gt $maxHeapBytes -or $result.peak_heap_bytes -gt $result.heap_limit_bytes) {
+    throw "Heap resource evidence exceeds the configured JVM limit."
+  }
+  if ($result.data_budget_bytes -ne $maxDataBytes -or $result.peak_data_bytes -ge $maxDataBytes) {
+    throw "Disk resource evidence does not satisfy the requested data budget."
+  }
+  if ($result.minimum_required_free_bytes -ne $minimumFreeBytes -or $result.minimum_observed_free_bytes -lt $minimumFreeBytes) {
+    throw "Disk resource evidence does not satisfy the requested free-space reserve."
+  }
   if ([long]$result.records -le 0 -or [long]$result.verified_records -ne [long]$result.records) {
     throw "Exact record verification did not pass"
+  }
+  if ([long]$result.recovered_records -ne [long]$result.records) {
+    throw "Exact record recovery did not pass"
   }
   if ([long]$result.mismatches -ne 0) { throw "Soak reported record or offset mismatches" }
   if ([long]$result.quota_reservations -le 0) { throw "Distributed quotas were not exercised" }
@@ -126,7 +216,7 @@ try {
   if ([long]$result.authentication_successes -le 0) { throw "Authentication was not exercised" }
   if ([long]$result.authentication_failures -ne 0) { throw "Authentication failures were recorded" }
   if ([int]$result.authenticated_tenants -ne $Tenants) { throw "Not every tenant principal was audited" }
-  if (-not [bool]$result.restart_verified) { throw "Final full-cluster restart was not verified" }
+  if ($result.restart_verified -isnot [bool] -or -not $result.restart_verified) { throw "Final full-cluster restart was not verified" }
   if ($RebalanceIntervalSeconds -gt 0 -and $durationSeconds -ge $RebalanceIntervalSeconds -and [long]$result.rebalances -le 0) {
     throw "Consumer rebalance evidence is missing"
   }

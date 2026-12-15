@@ -28,7 +28,10 @@ final case class SoakConfig(
     abortEveryCycles: Int = 7,
     finalRestart: Boolean = true,
     quotaBytesPerSecond: Long = 16L * 1024 * 1024,
-    dataDirectory: Option[Path] = None
+    dataDirectory: Option[Path] = None,
+    minimumFreeBytes: Long = 2L << 30,
+    maxDataBytes: Long = 8L << 30,
+    minCycleMillis: Long = 0L
 ):
   require(durationSeconds > 0L, "soak duration must be positive")
   require(durationSeconds <= 30L * 24L * 60L * 60L, "soak duration cannot exceed 30 days")
@@ -41,6 +44,9 @@ final case class SoakConfig(
   require(tlsRotationAfterSeconds >= 0L, "TLS rotation delay cannot be negative")
   require(abortEveryCycles >= 0, "transaction abort interval cannot be negative")
   require(quotaBytesPerSecond > 0L, "quota rate must be positive")
+  require(minimumFreeBytes > 0L, "minimum free space must be positive")
+  require(maxDataBytes > 0L, "data budget must be positive")
+  require(minCycleMillis >= 0L && minCycleMillis <= 60000L, "cycle interval must be between 0 and 60000 ms")
 
 object SoakConfig:
   def parse(arguments: Array[String]): SoakConfig =
@@ -60,11 +66,18 @@ object SoakConfig:
       case "--tls-rotation-after-seconds" :: value :: tail => loop(tail, config.copy(tlsRotationAfterSeconds = value.toLong))
       case "--abort-every-cycles" :: value :: tail => loop(tail, config.copy(abortEveryCycles = value.toInt))
       case "--quota-bytes-per-second" :: value :: tail => loop(tail, config.copy(quotaBytesPerSecond = value.toLong))
+      case "--minimum-free-bytes" :: value :: tail => loop(tail, config.copy(minimumFreeBytes = value.toLong))
+      case "--max-data-bytes" :: value :: tail => loop(tail, config.copy(maxDataBytes = value.toLong))
+      case "--min-cycle-millis" :: value :: tail => loop(tail, config.copy(minCycleMillis = value.toLong))
       case "--data-dir" :: value :: tail => loop(tail, config.copy(dataDirectory = Some(Paths.get(value))))
       case "--no-final-restart" :: tail => loop(tail, config.copy(finalRestart = false))
       case "--keep-data" :: tail => loop(tail, config.copy(keepData = true))
       case option :: _ => throw IllegalArgumentException(s"unknown or incomplete soak option: $option")
-    loop(arguments.toList, SoakConfig())
+    val config = loop(arguments.toList, SoakConfig())
+    val resourceOptions = Set("--minimum-free-bytes", "--max-data-bytes", "--min-cycle-millis")
+    require(config.profile == SoakProfile.AuthenticatedCluster || !arguments.exists(resourceOptions),
+      "resource options require --profile authenticated-cluster")
+    config
 
 object SoakTest:
   def main(arguments: Array[String]): Unit =

@@ -3,7 +3,7 @@ package cascade.qualification
 import cascade.broker.{BrokerConfig, KafkaBroker}
 import cascade.cluster.ClusterNode
 import cascade.security.*
-import cascade.storage.FlushPolicy
+import cascade.storage.{FlushPolicy, StorageLifecycleConfig}
 import java.net.ServerSocket
 import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets
@@ -20,29 +20,40 @@ import org.apache.kafka.common.config.{SaslConfigs, SslConfigs}
 import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer}
 import scala.collection.mutable
 import scala.jdk.CollectionConverters.*
+import scala.util.Using
 import scala.util.control.NonFatal
 
 /** Authenticated RF=3 workload used by the externally scheduled multi-day release gate. */
 object AuthenticatedClusterSoak:
   def run(config: SoakConfig): SoakReport =
     require(config.profile == SoakProfile.AuthenticatedCluster, "authenticated runner requires the authenticated-cluster profile")
-    val root = config.dataDirectory.getOrElse(Files.createTempDirectory("cascade-authenticated-soak"))
-    Files.createDirectories(root): Unit
+    val root = config.dataDirectory match
+      case None => Files.createTempDirectory("cascade-authenticated-soak")
+      case Some(path) =>
+        Files.createDirectories(path): Unit
+        require(!Files.isSymbolicLink(path) && Using.resource(Files.list(path))(_.findAny().isEmpty),
+          "authenticated soak data directory must be empty and not a symlink")
+        path
     val startedAt = Instant.now()
     val started = System.nanoTime()
     val revision = SoakEvidence.currentRevision()
     val metrics = SoakMetricAccumulator()
+    val resources = SoakResources(config, root)
     var counters = SoakCounters()
     var cluster: SecureSoakCluster = null
     var clients = Vector.empty[TenantSoakClient]
     var failure: Option[String] = None
     try
+      resources.check()
       cluster = SecureSoakCluster(root, config)
       cluster.startAll()
       cluster.awaitReady(Duration.ofSeconds(45))
       cluster.awaitDistributedQuotas(Duration.ofSeconds(30))
       createTopics(cluster, config)
-      clients = Vector.tabulate(config.tenants) { tenant => TenantSoakClient(cluster, config, tenant) }
+      (0 until config.tenants).foreach { tenant =>
+        resources.check()
+        clients :+= TenantSoakClient(cluster, config, tenant, root)
+      }
       val workloadStarted = System.nanoTime()
       val deadline = workloadStarted + Duration.ofSeconds(config.durationSeconds).toNanos
       var nextReport = workloadStarted + Duration.ofSeconds(config.reportIntervalSeconds).toNanos
@@ -50,9 +61,10 @@ object AuthenticatedClusterSoak:
       var nextChurn = workloadStarted + Duration.ofSeconds(config.churnIntervalSeconds).toNanos
       var tlsRotated = false
       while System.nanoTime() < deadline || counters.cycles == 0L do
+        resources.beginCycle()
         val cycle = counters.cycles + 1L
         clients.foreach { client =>
-          val result = client.runCycle(cycle)
+          val result = client.runCycle(cycle, resources)
           counters = counters.copy(
             records = counters.records + result.committed,
             verifiedRecords = counters.verifiedRecords + result.verified,
@@ -62,6 +74,7 @@ object AuthenticatedClusterSoak:
         }
         counters = counters.copy(cycles = cycle, peakHeapBytes = math.max(counters.peakHeapBytes, usedHeapBytes()))
         metrics.sample(cluster)
+        resources.pace()
 
         val now = System.nanoTime()
         if !tlsRotated && config.tlsRotationAfterSeconds > 0L &&
@@ -91,18 +104,17 @@ object AuthenticatedClusterSoak:
               s"verified=${counters.verifiedRecords} cycles=${counters.cycles} mismatches=${counters.mismatches} " +
               s"rebalances=${counters.rebalances} restarts=${counters.brokerRestarts} tls_rotations=${counters.tlsRotations}"
           )
-          writeProgress(config, startedAt, revision, started, counters, metrics, None)
+          writeProgress(config, startedAt, revision, started, counters, metrics, resources.snapshot)
           nextReport = System.nanoTime() + Duration.ofSeconds(config.reportIntervalSeconds).toNanos
 
-      val expected = clients.map(_.expectedRecords)
+      val expected = clients.map(_.snapshot)
       clients.foreach(_.close())
       clients = Vector.empty
       if config.finalRestart then
+        resources.check()
         metrics.sample(cluster)
         cluster.restartAll()
-        val recovered = expected.zipWithIndex.map { case (records, tenant) =>
-          verifyRecovered(cluster, config, tenant, records)
-        }.sum
+        val recovered = expected.iterator.map(records => verifyRecovered(cluster, records, resources)).sum
         counters = counters.copy(recoveredRecords = recovered, restartVerified = recovered == counters.records)
         if recovered != counters.records then counters = counters.copy(mismatches = counters.mismatches + 1L)
 
@@ -117,8 +129,10 @@ object AuthenticatedClusterSoak:
         authenticatedTenants = cluster.authenticatedTenantCount,
         peakHeapBytes = math.max(counters.peakHeapBytes, usedHeapBytes())
       )
+      resources.check(force = true)
       validateRequiredEvidence(config, counters)
     catch
+      case limit: SoakResourceLimit => failure = Some(limit.getMessage)
       case NonFatal(error) =>
         val source = error.getStackTrace.find(_.getClassName.startsWith("cascade.")).fold("")(frame => s" at $frame")
         failure = Some(s"${error.getClass.getSimpleName}: ${Option(error.getMessage).getOrElse("no message")}$source")
@@ -127,8 +141,9 @@ object AuthenticatedClusterSoak:
       clients.foreach(client => try client.close() catch case NonFatal(_) => ())
       if cluster != null then
         try
-          metrics.sample(cluster)
-          cluster.close()
+          try metrics.sample(cluster)
+          finally cluster.close()
+          if failure.isEmpty then resources.check(force = true)
         catch case NonFatal(error) => if failure.isEmpty then failure = Some(s"cleanup failed: ${error.getMessage}")
 
     val snapshot = metrics.snapshot
@@ -148,7 +163,8 @@ object AuthenticatedClusterSoak:
       config.tenants,
       revision,
       counters,
-      failure
+      failure,
+      resources = resources.snapshot
     )
     config.reportPath.foreach(SoakEvidence.writeAtomically(_, report))
     if config.keepData || config.dataDirectory.nonEmpty || failure.nonEmpty then println(s"SOAK_DATA_DIRECTORY ${root.toAbsolutePath}")
@@ -182,29 +198,31 @@ object AuthenticatedClusterSoak:
 
   private def verifyRecovered(
       cluster: SecureSoakCluster,
-      config: SoakConfig,
-      tenant: Int,
-      expected: Vector[ExpectedSoakRecord]
+      expected: SoakLedger.Snapshot,
+      resources: SoakResources
   ): Long =
+    val tenant = expected.tenant
     val consumer = KafkaConsumer[Array[Byte], Array[Byte]](verifierProperties(cluster, tenant, s"recovery-$tenant"))
     val partition = TopicPartition(topicName(tenant), 0)
-    try
+    try Using.resource(expected.replay()) { reader =>
       consumer.assign(java.util.List.of(partition))
       consumer.seekToBeginning(java.util.List.of(partition))
-      var verified = 0
-      val deadline = System.nanoTime() + Duration.ofSeconds(60).toNanos
-      while verified < expected.size && System.nanoTime() < deadline do
+      val end = consumer.endOffsets(java.util.List.of(partition)).get(partition).longValue()
+      var position = consumer.position(partition)
+      var lastProgress = System.nanoTime()
+      while position < end do
+        resources.check()
         consumer.poll(Duration.ofMillis(200)).iterator().asScala.foreach { record =>
-          if verified >= expected.size then throw IllegalStateException(s"tenant $tenant recovered an unexpected extra record")
-          val wanted = expected(verified)
-          if record.offset() != wanted.offset || !java.util.Arrays.equals(record.value(), wanted.value) then
-            throw IllegalStateException(
-              s"tenant $tenant recovery mismatch at index $verified: offset=${record.offset()} expected=${wanted.offset}"
-            )
-          verified += 1
+          reader.verify(record.offset(), record.value())
         }
-      if verified != expected.size then throw IllegalStateException(s"tenant $tenant recovered $verified/${expected.size} records")
-      verified.toLong
+        val next = consumer.position(partition)
+        if next > position then lastProgress = System.nanoTime()
+        else if System.nanoTime() - lastProgress >= Duration.ofSeconds(60).toNanos then
+          throw IllegalStateException(s"tenant $tenant recovery stalled at offset $position/$end")
+        position = next
+      reader.finish()
+      reader.verified
+    }
     finally consumer.close(CloseOptions.timeout(Duration.ofSeconds(5)))
 
   private def validateRequiredEvidence(config: SoakConfig, counters: SoakCounters): Unit =
@@ -230,7 +248,7 @@ object AuthenticatedClusterSoak:
       startedNanos: Long,
       counters: SoakCounters,
       metrics: SoakMetricAccumulator,
-      failure: Option[String]
+      resources: SoakResourceStats
   ): Unit =
     config.reportPath.foreach { path =>
       val snapshot = metrics.snapshot
@@ -251,7 +269,8 @@ object AuthenticatedClusterSoak:
             authenticationSuccesses = snapshot.authenticationSuccesses,
             authenticationFailures = snapshot.authenticationFailures
           ),
-          failure.orElse(Some("campaign still running"))
+          Some("campaign still running"),
+          resources = resources
         )
       )
     }
@@ -289,9 +308,7 @@ object AuthenticatedClusterSoak:
   private[qualification] def topicName(tenant: Int): String = s"soak-tenant-$tenant"
 
 private final case class CycleResult(committed: Long, verified: Long, aborted: Long, mismatches: Long)
-private final case class ExpectedSoakRecord(offset: Long, value: Array[Byte])
-
-private final class TenantSoakClient(cluster: SecureSoakCluster, config: SoakConfig, tenant: Int) extends AutoCloseable:
+private final class TenantSoakClient(cluster: SecureSoakCluster, config: SoakConfig, tenant: Int, root: Path) extends AutoCloseable:
   private val producerProperties = cluster.clientProperties(tenant)
   producerProperties.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, classOf[ByteArraySerializer].getName)
   producerProperties.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, classOf[ByteArraySerializer].getName)
@@ -301,74 +318,76 @@ private final class TenantSoakClient(cluster: SecureSoakCluster, config: SoakCon
   producerProperties.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "true")
   producerProperties.put(ProducerConfig.CLIENT_ID_CONFIG, s"soak-producer-$tenant")
   private val producer = KafkaProducer[Array[Byte], Array[Byte]](producerProperties)
-  private val consumer = KafkaConsumer[Array[Byte], Array[Byte]](
-    AuthenticatedClusterSoak.verifierProperties(cluster, tenant, s"soak-verifier-$tenant")
-  )
+  private val consumer =
+    try KafkaConsumer[Array[Byte], Array[Byte]](
+      AuthenticatedClusterSoak.verifierProperties(cluster, tenant, s"soak-verifier-$tenant")
+    )
+    catch
+      case NonFatal(error) =>
+        producer.close(Duration.ofSeconds(5))
+        throw error
   private val partition = TopicPartition(AuthenticatedClusterSoak.topicName(tenant), 0)
-  private val expected = mutable.ArrayBuffer.empty[ExpectedSoakRecord]
-  private var verified = 0
-  private var sequence = 0L
-  producer.initTransactions()
-  consumer.assign(java.util.List.of(partition))
-  consumer.seekToBeginning(java.util.List.of(partition))
+  private val ledger =
+    try
+      producer.initTransactions()
+      consumer.assign(java.util.List.of(partition))
+      consumer.seekToBeginning(java.util.List.of(partition))
+      new SoakLedger(root.resolve(s"acks-$tenant.bin"), tenant, config.payloadBytes)
+    catch
+      case NonFatal(error) =>
+        closeClients()
+        throw error
 
-  def expectedRecords: Vector[ExpectedSoakRecord] = expected.toVector
+  def snapshot: SoakLedger.Snapshot = ledger.snapshot
 
-  def runCycle(cycle: Long): CycleResult =
+  def runCycle(cycle: Long, resources: SoakResources): CycleResult =
     var aborted = 0L
-    if config.abortEveryCycles > 0 && cycle % config.abortEveryCycles == 0L then
+    val aborting = config.abortEveryCycles > 0 && cycle % config.abortEveryCycles == 0L
+    resources.admitTransaction(aborting)
+    if aborting then
       producer.beginTransaction()
       producer.send(
         ProducerRecord(
           AuthenticatedClusterSoak.topicName(tenant),
           0,
           longBytes(-cycle),
-          payload(tenant, -cycle, config.payloadBytes)
+          SoakLedger.payload(tenant, -cycle, config.payloadBytes)
         )
       ).get(30L, TimeUnit.SECONDS)
       producer.abortTransaction()
       aborted = 1L
 
     producer.beginTransaction()
-    val pending = Vector.tabulate(config.recordsPerCycle) { index =>
-      val current = sequence + index.toLong
-      val value = payload(tenant, current, config.payloadBytes)
+    val before = ledger.verified
+    (0 until config.recordsPerCycle).foreach { _ =>
+      resources.check()
+      val current = ledger.count
+      val value = SoakLedger.payload(tenant, current, config.payloadBytes)
       val metadata = producer.send(
         ProducerRecord(AuthenticatedClusterSoak.topicName(tenant), 0, longBytes(current), value)
       ).get(30L, TimeUnit.SECONDS)
-      ExpectedSoakRecord(metadata.offset(), value)
+      ledger.append(metadata.offset())
     }
     producer.commitTransaction()
-    expected ++= pending
-    sequence += pending.size
-    val before = verified
-    var mismatches = 0L
+    ledger.commit()
     val deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos
-    while verified < expected.size && System.nanoTime() < deadline do
+    while ledger.verified < ledger.count && System.nanoTime() < deadline do
+      resources.check()
       consumer.poll(Duration.ofMillis(100)).iterator().asScala.foreach { record =>
-        if verified >= expected.size then mismatches += 1L
-        else
-          val wanted = expected(verified)
-          if record.offset() != wanted.offset || !java.util.Arrays.equals(record.value(), wanted.value) then mismatches += 1L
-          verified += 1
+        ledger.verify(record.offset(), record.value())
       }
-    if verified != expected.size then throw IllegalStateException(s"tenant $tenant stalled at $verified/${expected.size} records")
-    CycleResult(pending.size.toLong, (verified - before).toLong, aborted, mismatches)
+    if ledger.verified != ledger.count then throw IllegalStateException(s"tenant $tenant stalled at ${ledger.verified}/${ledger.count} records")
+    CycleResult(config.recordsPerCycle.toLong, ledger.verified - before, aborted, 0L)
 
   override def close(): Unit =
+    try ledger.close()
+    finally closeClients()
+
+  private def closeClients(): Unit =
     try consumer.close(CloseOptions.timeout(Duration.ofSeconds(5)))
     finally producer.close(Duration.ofSeconds(5))
 
   private def longBytes(value: Long): Array[Byte] = ByteBuffer.allocate(8).putLong(value).array()
-
-  private def payload(tenant: Int, sequence: Long, bytes: Int): Array[Byte] =
-    val value = new Array[Byte](bytes)
-    ByteBuffer.wrap(value).putInt(tenant).putLong(sequence)
-    var index = 12
-    while index < value.length do
-      value(index) = ((tenant * 31L + sequence * 17L + index) & 0xff).toByte
-      index += 1
-    value
 
 private final class RebalanceTracker extends ConsumerRebalanceListener:
   @volatile var assignments = 0L
@@ -497,6 +516,7 @@ private final class SecureSoakCluster private (root: Path, config: SoakConfig) e
       advertisedPort = Some(node.port),
       dataDirectory = Files.createDirectories(root.resolve(s"data-${node.id}")),
       flushPolicy = FlushPolicy.Sync,
+      storageLifecycle = StorageLifecycleConfig(retentionMillis = -1L, minimumFreeBytes = config.minimumFreeBytes),
       nodeId = node.id,
       clusterNodes = nodes,
       controllerId = 1,
@@ -604,9 +624,16 @@ private final class SecureSoakCluster private (root: Path, config: SoakConfig) e
     awaitDistributedQuotas(Duration.ofSeconds(30))
 
   def authenticatedTenantCount: Int =
-    val audit = nodeIds.iterator.map(nodeId => root.resolve(s"audit-$nodeId.jsonl"))
-      .filter(Files.exists(_)).map(Files.readString(_)).mkString("\n")
-    (0 until config.tenants).count(tenant => audit.contains(s"\"principal\":\"tenant-$tenant\""))
+    val missing = mutable.Set.from((0 until config.tenants).map(tenant => s"\"principal\":\"tenant-$tenant\""))
+    nodeIds.iterator.map(nodeId => root.resolve(s"audit-$nodeId.jsonl"))
+      .filter(Files.exists(_)).takeWhile(_ => missing.nonEmpty).foreach { file =>
+        Using.resource(Files.lines(file)) { lines =>
+          lines.iterator().asScala.takeWhile(_ => missing.nonEmpty).foreach { line =>
+            missing.filterInPlace(principal => !line.contains(principal)): Unit
+          }
+        }
+      }
+    config.tenants - missing.size
 
   private def currentController(timeout: Duration, excluded: Set[Int] = Set.empty): Int =
     var result = -1
