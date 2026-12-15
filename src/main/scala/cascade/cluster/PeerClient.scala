@@ -11,6 +11,9 @@ import scala.jdk.CollectionConverters.*
 
 trait PeerTransport extends AutoCloseable:
   def call(node: ClusterNode, apiKey: Short, payload: Array[Byte], timeoutMillis: Int): ByteCursor
+  // Legacy transports and fault-injection wrappers still go through their normal v0 call path.
+  def coordinatorStateProbe(node: ClusterNode, timeoutMillis: Int): ByteCursor =
+    call(node, InternalApi.CoordinatorStateQuery, Array.emptyByteArray, timeoutMillis)
   def capabilities(node: ClusterNode, timeoutMillis: Int): PeerCapabilities = PeerCapabilities.Legacy100
 
 /** Persistent, ordered peer connections; failed sockets are discarded and recreated by the next call. */
@@ -41,6 +44,9 @@ final class PeerClient(
 
   override def call(node: ClusterNode, apiKey: Short, payload: Array[Byte], timeoutMillis: Int): ByteCursor =
     callVersion(node, apiKey, 0, payload, timeoutMillis)
+
+  override def coordinatorStateProbe(node: ClusterNode, timeoutMillis: Int): ByteCursor =
+    callVersion(node, InternalApi.CoordinatorStateQuery, 1, Array.emptyByteArray, timeoutMillis)
 
   override def capabilities(node: ClusterNode, timeoutMillis: Int): PeerCapabilities =
     val response = callVersion(node, InternalApi.PeerFeatures, 0, Array.emptyByteArray, timeoutMillis)

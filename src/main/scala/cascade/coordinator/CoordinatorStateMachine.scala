@@ -22,6 +22,7 @@ final class CoordinatorStateMachine(
   private var installed = CoordinatorMetadata.Empty
   private var baseline = Vector.empty[Vector[Byte]]
   private var installedGroupOwnerTerm = -1L
+  private var serviceRefreshPending = false
   private val snapshots = CoordinatorSnapshotCache()
   private val metrics = CoordinatorMetrics()
   def metricsSnapshot: CoordinatorMetricsSnapshot = metrics.snapshot
@@ -104,7 +105,7 @@ final class CoordinatorStateMachine(
     if closed.compareAndSet(false, true) then
       expirationExecutor.close()
 
-  private def install(metadata: CoordinatorMetadata): Unit =
+  private[coordinator] def install(metadata: CoordinatorMetadata): Unit =
     val selected = stateLock.exclusive(selectLatest(metadata).nonEmpty)
     if selected then
       groups.installLatestImage(() => stateLock.exclusive {
@@ -116,9 +117,14 @@ final class CoordinatorStateMachine(
       delivery.installLatestImage(() => stateLock.exclusive(installed.deliveryImage))
       cluster.coordinatorStateInstalled(metadata)
 
-  private def recordLatest(metadata: CoordinatorMetadata, shards: Vector[Int]): Unit = stateLock.exclusive {
+  private[coordinator] def recordLatest(metadata: CoordinatorMetadata, shards: Vector[Int]): Unit = stateLock.exclusive {
     val candidate = if installedVersion < 0L then metadata
     else CoordinatorShardState.mergeMonotonic(installed, metadata).getOrElse(installed)
+    // A local acknowledgement sees the whole store, but staged only its own
+    // shards. The queued installer still owes the services any disjoint advances.
+    if (0 until CoordinatorShard.Count).exists(id =>
+      candidate.shardVersion(id) > installed.shardVersion(id) && !shards.contains(id)
+    ) then serviceRefreshPending = true
     installedVersion = candidate.version
     installed = candidate
     baseline = candidate.shardPayloads
@@ -133,7 +139,8 @@ final class CoordinatorStateMachine(
       else CoordinatorShardState.mergeMonotonic(installed, metadata).getOrElse(installed)
     val advancesShard = installedVersion < 0L || Vector.tabulate(CoordinatorShard.Count)(identity)
       .exists(shard => candidate.shardVersion(shard) > installed.shardVersion(shard))
-    if advancesShard || candidate.ownerTerm > installed.ownerTerm then
+    if advancesShard || candidate.ownerTerm > installed.ownerTerm || serviceRefreshPending then
+      serviceRefreshPending = false
       val renewSessions = installedVersion < 0L || candidate.ownerTerm != installed.ownerTerm
       installedVersion = candidate.version
       installed = candidate

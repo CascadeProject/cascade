@@ -2,9 +2,10 @@ package cascade.coordinator
 
 import cascade.concurrent.IoLock
 
-import cascade.cluster.CoordinatorMetadata
+import cascade.cluster.{ClusterMetadata, CoordinatorMetadata, MetadataStore}
 import cascade.protocol.Errors
-import java.nio.file.{Files, Path}
+import java.io.IOException
+import java.nio.file.{Files, LinkOption, Path}
 import scala.collection.mutable
 import scala.jdk.CollectionConverters.*
 
@@ -35,6 +36,11 @@ final class CoordinatorShardStore(
   private val stateLock = IoLock()
   private val root = directory.toAbsolutePath.normalize()
   Files.createDirectories(root)
+  // MetadataStore recovers replacement files within its own directory; isolate it from shard logs.
+  private val repairDirectory = root.resolve("repair")
+  private val repairPath = repairDirectory.resolve("repair.log")
+  private val cleanedRepairPath = repairDirectory.resolve("repair.log.cleaned")
+  @volatile private var repairJournal = Option.empty[MetadataStore]
   private val journals = mutable.HashMap.empty[Int, CoordinatorShardJournal]
   private val pending = mutable.HashMap.empty[CoordinatorTransactionId, CoordinatorDelta]
   private val votes = mutable.HashSet.empty[CoordinatorTransactionId]
@@ -51,9 +57,51 @@ final class CoordinatorShardStore(
   private var finalizedCount = 0L
   private var abortedCount = 0L
   private var conflictCount = 0L
-  recover()
+  try recover()
+  catch
+    case error: Throwable =>
+      try close()
+      catch case failure: Throwable => error.addSuppressed(failure)
+      throw error
 
   def metadata: CoordinatorMetadata = stateLock.exclusive(state)
+
+  // A failed force or replacement can leave an indeterminate durable prefix.
+  // Never take the store lock on the broker readiness path.
+  private[cascade] def isHealthy: Boolean = repairJournal.forall(_.isHealthy)
+
+  /** A peer snapshot can race local commits. Rejoin under the store lock, never over a prepared write.
+    * A single forced image keeps producer/allocator and transaction/group changes atomic on restart.
+    */
+  private[coordinator] def repairBaseline(metadata: CoordinatorMetadata): Option[CoordinatorMetadata] = stateLock.exclusive {
+    val advances = (0 until CoordinatorShard.Count).exists(id => metadata.shardVersion(id) > state.shardVersion(id))
+    val overlapsPending = pending.valuesIterator.exists(_.updates.exists { update =>
+      metadata.shardVersion(update.id) > state.shardVersion(update.id)
+    })
+    if !advances || overlapsPending then None
+    else CoordinatorShardState.mergeMonotonic(state, metadata).toOption
+      .filter(_.deliveryImage.nextProducerId >= state.deliveryImage.nextProducerId)
+      .map { merged =>
+        // A union of individually valid images may exceed the journal cap. Reject it before opening
+        // or poisoning the repair log: no durable side effect is possible at this point.
+        MetadataStore.validateImageLength(MetadataStore.coordinatorImageBytes(merged))
+        val log = repairLog()
+        // Disjoint repairs can have equal coordinator versions. The local journal needs its own sequence.
+        log.commit(ClusterMetadata.Empty.copy(version = Math.addExact(log.metadata.version, 1L), coordinator = merged))
+        state = merged
+        merged
+      }
+  }
+
+  private def repairLog(): MetadataStore =
+    if Files.isSymbolicLink(root) || Files.isSymbolicLink(repairDirectory) ||
+        Files.isSymbolicLink(repairPath) || Files.isSymbolicLink(cleanedRepairPath) then
+      throw IOException("symbolic links are not allowed in coordinator repair journals")
+    repairJournal.getOrElse {
+      val log = MetadataStore(repairPath, math.min(compactionBytes, MetadataStore.MaximumImageBytes.toLong))
+      repairJournal = Some(log)
+      log
+    }
 
   /** Advances a checkpoint baseline without overwriting any shard already newer in its independent journal. */
   def installBaseline(metadata: CoordinatorMetadata): Unit = stateLock.exclusive {
@@ -237,7 +285,7 @@ final class CoordinatorShardStore(
       conflictCount,
       pending.size,
       journal.map(_.records).sum,
-      journal.map(_.bytes).sum,
+      journal.map(_.bytes).sum + repairJournal.fold(0L)(_.snapshot.journalBytes),
       journal.map(_.forceNanos).sum,
       journal.map(_.truncatedBytes).sum,
       journal.map(_.compactions).sum,
@@ -248,8 +296,10 @@ final class CoordinatorShardStore(
   }
 
   override def close(): Unit = stateLock.exclusive {
-    journals.values.foreach(_.close())
-    journals.clear()
+    try journals.values.foreach(_.close())
+    finally
+      journals.clear()
+      repairJournal.foreach(_.close())
   }
 
   private def appendAll(delta: CoordinatorDelta, record: CoordinatorQuorumRecord): Unit =
@@ -274,7 +324,11 @@ final class CoordinatorShardStore(
   ): Boolean = delta.updates.forall(update => parts.get(transactionId).exists(_(update.id)))
 
   private def journal(shard: Int): CoordinatorShardJournal =
-    journals.getOrElseUpdate(shard, CoordinatorShardJournal(CoordinatorShardJournal.path(root, shard), shard))
+    journals.getOrElseUpdate(shard, {
+      val opened = CoordinatorShardJournal(CoordinatorShardJournal.path(root, shard), shard)
+      opened.releaseReplay()
+      opened
+    })
 
   private def overlaps(left: CoordinatorDelta, right: CoordinatorDelta): Boolean =
     val ids = left.updates.iterator.map(_.id).toSet
@@ -306,6 +360,11 @@ final class CoordinatorShardStore(
     }
 
   private def recover(): Unit = stateLock.exclusive {
+    if Files.exists(repairDirectory, LinkOption.NOFOLLOW_LINKS) then
+      val checkpoint = repairLog().metadata
+      if checkpoint.version > 0L then
+        state = CoordinatorShardState.mergeMonotonic(state, checkpoint.coordinator)
+          .fold(message => throw IllegalStateException(s"invalid coordinator repair checkpoint: $message"), identity)
     val stream = Files.list(root)
     val paths = try stream.iterator().asScala.filter { path =>
       Files.isRegularFile(path) && path.getFileName.toString.matches("shard-[0-9]{3}\\.log")
@@ -419,4 +478,5 @@ final class CoordinatorShardStore(
       }
     if remaining.nonEmpty then
       throw IllegalStateException("coordinator shard journals contain unrecoverable committed transactions")
+    journals.valuesIterator.foreach(_.releaseReplay())
   }

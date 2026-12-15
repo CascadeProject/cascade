@@ -59,7 +59,7 @@ final class CoordinatorShardQuorum(
   ): Unit
 
   def commit(delta: CoordinatorDelta): Boolean =
-    if closed.get() || !acquireAdmission() then
+    if closed.get() || !store.isHealthy || !acquireAdmission() then
       metricsLock.synchronized(rejected += 1L)
       false
     else
@@ -84,7 +84,7 @@ final class CoordinatorShardQuorum(
         val prepared = runPhase(quorum.voters.map(_.node), prepare, term)
         if !quorum.hasQuorum(prepared) then
           abort(quorum, prepared, transactionId, term)
-          reconcileBaseline(quorum)
+          reconcileBaseline(quorum, term)
           return complete(success = false)
 
         val decision = CoordinatorQuorumRecord.marker(transactionId, CoordinatorQuorumPhase.Decide)
@@ -129,7 +129,7 @@ final class CoordinatorShardQuorum(
         admission.release()
 
   def receive(record: CoordinatorQuorumRecord, expectedTerm: Long): Short =
-    if closed.get() || expectedTerm != controllerTerm() then Errors.CoordinatorLoadInProgress
+    if closed.get() || !store.isHealthy || expectedTerm != controllerTerm() then Errors.CoordinatorLoadInProgress
     else
       val (code, metadata) = applyLocal(record, expectedTerm)
       metadata.foreach(install)
@@ -172,12 +172,17 @@ final class CoordinatorShardQuorum(
 
   /** Resolves durable in-doubt transactions after their original owner stopped making progress. */
   private[cascade] def resolvePending(nowMillis: Long = System.currentTimeMillis()): Int =
-    if closed.get() then 0
+    if closed.get() || !store.isHealthy then 0
     else
       val candidates = store.recoveryCandidates.filter(candidate =>
         nowMillis - candidate.observedAtMillis >= config.resolutionDelayMillis
       )
       val results = candidates.map(resolve)
+      // A voter that missed Prepare has no pending record. It must be able to
+      // catch up even when the application only reads after the last commit.
+      if !closed.get() && admission.tryAcquire() then
+        try reconcileBaseline(membership(), controllerTerm())
+        finally admission.release()
       metricsLock.synchronized {
         resolverRuns += 1L
         recoveredTransactions += results.count(_ == CoordinatorResolutionResult.Recovered).toLong
@@ -198,17 +203,22 @@ final class CoordinatorShardQuorum(
         Thread.currentThread().interrupt()
         false
 
-  /** A higher voter shard is already durable. Install its monotonic join and let the client retry on that base. */
-  private def reconcileBaseline(quorum: QuorumMembership): Unit =
-    val peers = queryState(quorum.voters.map(_.node).filterNot(_.id == localNodeId)).values
-    val merged = peers.foldLeft[Either[String, CoordinatorMetadata]](Right(store.metadata)) { (result, peer) =>
-      result.flatMap(current => CoordinatorShardState.mergeMonotonic(current, peer))
+  /** Join finalized images only. The store rechecks progress and pending writes under its lock after the RPCs. */
+  private def reconcileBaseline(quorum: QuorumMembership, term: Long): Unit =
+    if !quorum.contains(localNodeId) || closed.get() then return
+    val targets = quorum.voters.map(_.node).filterNot(_.id == localNodeId)
+    val allowed = targets.map(_.id).toSet
+    val replies = queryState(targets).filter((id, _) => allowed(id))
+    if !quorum.hasQuorum(replies.keySet + localNodeId) || replies.valuesIterator.exists(_.ownerTerm > term) then return
+    // A successful version-only probe counts as a response, not as an image.
+    val images = replies.valuesIterator.filterNot(_ == CoordinatorMetadata.Empty).toVector
+    val current = store.metadata
+    if !images.exists(peer => (0 until CoordinatorShard.Count).exists(id => peer.shardVersion(id) > current.shardVersion(id))) then return
+    val merged = images.foldLeft[Either[String, CoordinatorMetadata]](Right(current)) { (result, peer) =>
+      result.flatMap(CoordinatorShardState.mergeMonotonic(_, peer))
     }
-    merged.foreach { metadata =>
-      if metadata != store.metadata then
-        store.installBaseline(metadata)
-        install(metadata)
-    }
+    if !closed.get() && controllerTerm() == term && membership() == quorum then
+      merged.toOption.flatMap(store.repairBaseline).foreach(install)
 
   private def resolve(candidate: CoordinatorRecoveryCandidate): CoordinatorResolutionResult =
     if !admission.tryAcquire() then CoordinatorResolutionResult.Pending
@@ -299,6 +309,7 @@ final class CoordinatorShardQuorum(
       record: CoordinatorQuorumRecord,
       term: Long
   ): (Short, Option[CoordinatorMetadata]) =
+    if !store.isHealthy then return Errors.CoordinatorNotAvailable -> None
     try
       record.phase match
         case CoordinatorQuorumPhase.Prepare => store.prepare(record.transactionId, record.delta.get, term) -> None

@@ -27,11 +27,16 @@ final class CoordinatorShardJournal(path: Path, val shard: Int) extends AutoClos
   private val target = path.toAbsolutePath.normalize()
   Option(target.getParent).foreach(Files.createDirectories(_))
   private var channel = openChannel(target)
-  private val recovered = ArrayBuffer.empty[CoordinatorQuorumRecord]
+  private var recovered = Option(ArrayBuffer.empty[CoordinatorQuorumRecord])
   private var statistics = CoordinatorShardJournalSnapshot()
   private var appendPosition = recover()
 
-  def entries: Vector[CoordinatorQuorumRecord] = synchronized(recovered.toVector)
+  def entries: Vector[CoordinatorQuorumRecord] = synchronized(recovered.fold(Vector.empty[CoordinatorQuorumRecord])(_.toVector))
+
+  /** The store owns the live image after replay; never keep a second history of forced payloads. */
+  private[coordinator] def releaseReplay(): Unit = synchronized {
+    recovered = None
+  }
 
   def snapshot: CoordinatorShardJournalSnapshot = synchronized(statistics.copy(bytes = appendPosition))
 
@@ -47,7 +52,7 @@ final class CoordinatorShardJournal(path: Path, val shard: Int) extends AutoClos
     channel.force(true)
     val forced = math.max(0L, System.nanoTime() - started)
     appendPosition = Math.addExact(appendPosition, bytes.length.toLong)
-    recovered += record
+    recovered.foreach(_ += record)
     statistics = statistics.copy(records = statistics.records + 1L, forceNanos = statistics.forceNanos + forced)
   }
 
@@ -73,8 +78,10 @@ final class CoordinatorShardJournal(path: Path, val shard: Int) extends AutoClos
       channel = openChannel(target)
       val directoryForced = forceDirectory(target.getParent)
       appendPosition = bytes.map(_.length.toLong).sum
-      recovered.clear()
-      recovered ++= records
+      recovered.foreach { buffer =>
+        buffer.clear()
+        buffer ++= records
+      }
       statistics = statistics.copy(
         records = statistics.records + records.size,
         forceNanos = statistics.forceNanos + forced,
@@ -118,7 +125,7 @@ final class CoordinatorShardJournal(path: Path, val shard: Int) extends AutoClos
         if !delta.updates.exists(_.id == shard) then
           throw ProtocolException(s"coordinator shard $shard journal contains a foreign prepare")
       }
-      recovered += record
+      recovered.foreach(_ += record)
       position += frameBytes
     if position != size then truncateTail(position, size) else position
 

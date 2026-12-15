@@ -9,10 +9,26 @@ import java.nio.file.{Files, Path}
 import java.util.zip.CRC32C
 import scala.util.control.NonFatal
 
+object MetadataStore:
+  private[cascade] val MaximumImageBytes = 64 * 1024 * 1024
+
+  private[cascade] def validateImageLength(length: Long): Unit =
+    if length <= 0L || length > MaximumImageBytes then
+      throw ProtocolException("metadata journal frame exceeds the supported size")
+
+  /** Compute the exact coordinator-only frame payload without copying the two potentially large states. */
+  private[cascade] def coordinatorImageBytes(image: CoordinatorMetadata): Long =
+    val envelope = ClusterMetadata.Empty.copy(coordinator = image)
+    val header = envelope.copy(coordinator = image.copy(groupState = Vector.empty, deliveryState = Vector.empty))
+    // Clearing the states can reduce the minimum format, so preserve the original format explicitly.
+    MetadataCodec.encode(header, MetadataCodec.minimumRequiredFormat(envelope)).length.toLong +
+      image.groupState.length + image.deliveryState.length
+
 /** Forced atomic journal of full checkpoints and exact-base coordinator deltas. */
 final class MetadataStore(path: Path, compactionBytes: Long = Long.MaxValue) extends AutoCloseable:
+  import MetadataStore.MaximumImageBytes
+
   require(compactionBytes >= 1024L, "metadata compaction threshold must be at least 1 KiB")
-  private val MaximumImageBytes = 64 * 1024 * 1024
   Option(path.getParent).foreach(directory => Files.createDirectories(directory): Unit)
   Option(path.getParent).foreach(AtomicFileLifecycle.recoverReplacements)
   private var channel = openChannel()
@@ -168,8 +184,7 @@ final class MetadataStore(path: Path, compactionBytes: Long = Long.MaxValue) ext
     checkpointObjectBytes = shardObjects.map(_.snapshot.liveBytes).getOrElse(0L)
 
   private def encodeFrame(payload: Array[Byte]): Array[Byte] =
-    if payload.length <= 0 || payload.length > MaximumImageBytes then
-      throw ProtocolException("metadata journal frame exceeds the supported size")
+    MetadataStore.validateImageLength(payload.length)
     val checksum = CRC32C()
     checksum.update(payload, 0, payload.length)
     ByteWriter(payload.length + 8)

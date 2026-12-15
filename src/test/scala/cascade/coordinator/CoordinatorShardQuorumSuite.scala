@@ -1,12 +1,16 @@
 package cascade.coordinator
 
 import cascade.cluster.{ClusterNode, CoordinatorMetadata, QuorumMembership}
+import cascade.delivery.{CompletedTransaction, DeliveryImage, DeliveryReadView, DeliveryShardCodec, TransactionRange}
 import cascade.group.{CommittedOffset, GroupCodec, GroupImage, GroupOffsetKey, GroupShardCodec, OffsetCommitValue}
 import cascade.protocol.Errors
+import cascade.storage.{RecordBatchMetadata, TopicPartition}
 import java.nio.file.Files
 import java.util.concurrent.{CountDownLatch, Executors, TimeUnit}
 import java.util.concurrent.atomic.AtomicReference
 import munit.FunSuite
+import scala.jdk.CollectionConverters.*
+import scala.util.Using
 
 final class CoordinatorShardQuorumSuite extends FunSuite:
   private val nodes = Vector(
@@ -52,6 +56,104 @@ final class CoordinatorShardQuorumSuite extends FunSuite:
         assertEquals(quorum.snapshot.store.aborted, 1L)
       finally quorum.close()
     finally twoFailures.closeRemotes()
+  }
+
+  test("a rejoining voter repairs missed transaction outcomes without a pending prepare and keeps them across restart") {
+    val root = Files.createTempDirectory("cascade-quorum-rejoin")
+    val installed = AtomicReference(CoordinatorMetadata.Empty)
+    var offline = Set(3)
+    lazy val voters: Map[Int, CoordinatorShardQuorum] = nodes.map { node =>
+      node.id -> CoordinatorShardQuorum(
+        node.id,
+        CoordinatorShardStore(root.resolve(node.id.toString), CoordinatorMetadata.Empty),
+        CoordinatorQuorumConfig(resolutionIntervalMillis = 60000L, resolutionDelayMillis = 60000L),
+        () => membership,
+        () => 10L,
+        (targets, record) => targets.filterNot(n => offline(n.id)).map(n => n.id -> voters(n.id).receive(record, 10L)).toMap,
+        image => if node.id == 3 then installed.set(image),
+        queryState = targets => targets.map(n => n.id -> voters(n.id).metadata).toMap
+      )
+    }.toMap
+    val id = "soak-transaction-0"
+    val shard = CoordinatorShard.transaction(id)
+    val aborted = CompletedTransaction(id, 1L, 0, false, true, Vector(TransactionRange("events", 0, 492L, 492L)), Vector.empty)
+    val committed = aborted.copy(committed = true, ranges = Vector(TransactionRange("events", 0, 493L, 496L)))
+    def delta(base: Long, outcomes: CompletedTransaction*): CoordinatorDelta =
+      val image = DeliveryImage.Empty.copy(completedTransactions = outcomes.toVector)
+      val payload = DeliveryShardCodec.split(image)(shard - CoordinatorShard.Buckets)
+      CoordinatorDelta(10L, Vector(CoordinatorShardUpdate(shard, base, payload)))
+    def checkVisibility(metadata: CoordinatorMetadata): Unit =
+      val view = DeliveryReadView.from(metadata.deliveryImage)
+      val partition = TopicPartition("events", 0)
+      val batch = RecordBatchMetadata(493L, 496L, 1L, 0, 1, 4, 4, true, false, 0L, 0)
+      assert(view.visible(partition, batch), "committed batch is still invisible on the rejoined voter")
+      assert(!view.visible(partition, batch.copy(baseOffset = 492L, lastOffset = 492L, recordCount = 1)))
+    try
+      try
+        assert(voters(1).commit(delta(0L, aborted)))
+        offline = Set.empty
+        assert(voters(1).commit(delta(1L, aborted, committed)))
+        val follower = voters(3)
+        assertEquals(follower.snapshot.store.pending, 0)
+        follower.resolvePending(Long.MaxValue): Unit
+        checkVisibility(installed.get())
+        assertEquals(follower.metadata.shardVersion(shard), 2L)
+      finally voters.values.foreach(_.close())
+      Using.resource(CoordinatorShardStore(root.resolve("3"), CoordinatorMetadata.Empty)) { recovered =>
+        checkVisibility(recovered.metadata)
+        assertEquals(recovered.metadata.shardVersion(shard), 2L)
+      }
+    finally
+      Using.resource(Files.walk(root))(_.iterator().asScala.toVector.reverse).foreach(Files.delete)
+  }
+
+  test("idle repair requires a stable voting quorum and refuses divergent images") {
+    val root = Files.createTempDirectory("cascade-quorum-fenced-repair")
+    val expanded = QuorumMembership.bootstrap(nodes ++ Vector(ClusterNode(4, "four", 9092), ClusterNode(5, "five", 9092)))
+    var voters = expanded
+    var term = 10L
+    var installed = Vector.empty[CoordinatorMetadata]
+    def image(offset: Long): CoordinatorMetadata =
+      CoordinatorShardState.merge(CoordinatorMetadata.Empty, groupDelta("repair", offset, 10L), 10L).toOption.get
+    val next = image(17L)
+    var replies = Map(2 -> next, 99 -> next)
+    var duringQuery: () => Unit = () => ()
+    val repair = CoordinatorShardQuorum(
+      1,
+      CoordinatorShardStore(root, CoordinatorMetadata.Empty),
+      CoordinatorQuorumConfig(resolutionIntervalMillis = 60000L, resolutionDelayMillis = 60000L),
+      () => voters,
+      () => term,
+      (_, _) => Map.empty,
+      value => installed :+= value,
+      queryState = _ =>
+        duringQuery()
+        replies
+    )
+    try
+      def rejected(): Unit =
+        assertEquals(repair.resolvePending(), 0)
+        assert(installed.isEmpty)
+        assertEquals(repair.metadata, CoordinatorMetadata.Empty)
+      rejected() // Node 99 cannot count towards a majority.
+      replies = Map(2 -> next, 3 -> image(18L))
+      rejected()
+      replies = Map(2 -> next.copy(ownerTerm = term + 1L), 3 -> CoordinatorMetadata.Empty)
+      rejected()
+      replies = Map(2 -> next, 3 -> CoordinatorMetadata.Empty)
+      duringQuery = () => term += 1L
+      rejected()
+      duringQuery = () => voters = membership
+      rejected()
+      duringQuery = () => ()
+      voters = expanded
+      assertEquals(repair.resolvePending(), 0)
+      assertEquals(installed, Vector(next))
+      assertEquals(repair.resolvePending(), 0)
+      assertEquals(installed, Vector(next))
+    finally
+      repair.close()
+      Using.resource(Files.walk(root))(_.iterator().asScala.toVector.reverse).foreach(Files.delete)
   }
 
   test("disjoint shard commits enter replication concurrently") {

@@ -317,9 +317,12 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
         case Some(controller) => forwardCoordinatorCommit(controller, expectedVersion, groupState, deliveryState)
         case None             => false
 
+  private def journalsHealthy: Boolean =
+    metadataStore.forall(_.isHealthy) && coordinatorShardStore.forall(_.isHealthy)
+
   def isActiveController: Boolean =
     !enabled || controllerLock.exclusive {
-      metadataStore.forall(_.isHealthy) && role == ControllerRole.Leader && electedControllerId == config.nodeId && controllerReady && hasQuorumLeaseLocked()
+      journalsHealthy && role == ControllerRole.Leader && electedControllerId == config.nodeId && controllerReady && hasQuorumLeaseLocked()
     }
 
   def commitCoordinatorDelta(delta: CoordinatorDelta): Boolean =
@@ -346,7 +349,7 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
 
   def isBrokerFenced: Boolean =
     enabled && controllerLock.exclusive {
-      if metadataStore.exists(!_.isHealthy) then true
+      if !journalsHealthy then true
       else
         val now = System.nanoTime()
         role match
@@ -526,11 +529,12 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
       CoordinatorDecisionQueryCodec.encodeResult(result)
     case InternalApi.CoordinatorStateQuery =>
       cursor.ensureFullyRead()
-      val error = if supportsFeature(ClusterFeature.IndependentCoordinator) then Errors.None else Errors.UnsupportedVersion
+      val error =
+        if !supportsFeature(ClusterFeature.IndependentCoordinator) then Errors.UnsupportedVersion
+        else if !journalsHealthy then Errors.CoordinatorNotAvailable
+        else Errors.None
       val metadata = coordinatorShardStore.map(_.metadata).getOrElse(CoordinatorMetadata.Empty)
-      ByteWriter().writeShort(error)
-        .writeByteArray(MetadataCodec.encode(ClusterMetadata.Empty.copy(coordinator = metadata)))
-        .result()
+      CoordinatorStateProbe.encode(metadata, error, apiVersion, currentTerm)
     case InternalApi.QuotaReserve =>
       val request = DistributedQuotaCodec.decodeReservation(cursor)
       DistributedQuotaCodec.encodeResult(reserveQuotaOnController(request))
@@ -1392,13 +1396,13 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
     }.map((node, result) => node.id -> result).toMap
 
   private def queryCoordinatorStates(targets: Vector[ClusterNode]): Map[Int, CoordinatorMetadata] =
-    callPeers(targets, config.peerTimeoutMillis) { node =>
-      val response = peerClient.call(node, InternalApi.CoordinatorStateQuery, Array.emptyByteArray, config.peerTimeoutMillis)
-      val error = response.readShort()
-      val metadata = MetadataCodec.decode(response.readByteArray()).coordinator
-      response.ensureFullyRead()
-      if error == Errors.None then metadata else throw IllegalStateException(s"coordinator state query failed: $error")
-    }.map((node, metadata) => node.id -> metadata).toMap
+    if !supportsFeature(ClusterFeature.IndependentCoordinator) then Map.empty
+    else
+      val term = currentTerm
+      val local = coordinatorShardStore.map(_.metadata).getOrElse(CoordinatorMetadata.Empty)
+      callPeers(targets, config.peerTimeoutMillis) { node =>
+        CoordinatorStateProbe.query(peerClient, node, local, term, config.peerTimeoutMillis)
+      }.map((node, metadata) => node.id -> metadata).toMap
 
   private[cascade] def coordinatorStateInstalled(metadata: CoordinatorMetadata): Unit = controllerLock.exclusive {
     coordinatorShardsInstalled(metadata, Vector.tabulate(CoordinatorShard.Count)(identity))
