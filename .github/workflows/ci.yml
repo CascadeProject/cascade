@@ -30,7 +30,7 @@ jobs:
           node scripts/validate-release-metadata.mjs --git-ref "$GITHUB_REF"
           node scripts/validate-api-matrix.mjs
           node scripts/validate-client-matrices.mjs
-      - name: Unit, integration, and end-to-end tests
+      - name: Check Scala initialization and run unit, integration, and end-to-end tests
         run: |
           chmod +x sbt
           ./sbt clean coverage test coverageReport

@@ -26,6 +26,8 @@ lazy val root = (project in file("."))
     coverageMinimumBranchTotal := 69.0,
     coverageFailOnMinimum := true,
     scalacOptions ++= Seq(
+      "-Ysafe-init",
+      "-Werror",
       "-deprecation",
       "-feature",
       "-unchecked",
