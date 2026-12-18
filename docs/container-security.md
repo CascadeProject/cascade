@@ -51,10 +51,11 @@ persist Git credentials. Before accepting a new build, I verify that its OCI sou
 `https://github.com/CascadeProject/cascade` and that its revision matches the workflow commit. An image rebuilt with
 different labels needs its own qualification; an earlier report does not transfer to the new digest.
 
-On `main` and release tags in `CascadeProject/cascade`, the verification job signs in immediately before the first Scout
-scan with the [repository's Docker Hub settings](containers.md). Pull requests never receive that login step. The scan
-is mandatory even without credentials: a scanner error still blocks qualification. Publication uses a separate runner
-and signs in again.
+I use a dedicated read-only `DOCKER_SCOUT_TOKEN` for verification, never the publication token. In
+`CascadeProject/cascade`, the login runs immediately before the scan on `main`, release tags and same-repository
+pull requests targeting `main` from owners, members or collaborators. Forks and Dependabot do not get this login.
+The scan itself is unconditional: missing credentials, scanner errors or any finding block qualification.
+The separate publication job signs in with `DOCKERHUB_TOKEN` and rechecks the exact qualified image.
 
 The GitHub container workflow runs the full Scala suite, gate regression tests, actual-image startup/restart checks,
 packaged TLS/SASL/security suites, and a blocking vulnerability scan. It uploads the image archive only after these

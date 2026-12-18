@@ -259,8 +259,9 @@ test "$actual" = "$expected"
 
 I run [the container workflow](https://github.com/CascadeProject/cascade/actions/workflows/container.yml) in
 `CascadeProject/cascade`. The Docker Hub namespace is still `miladsade96`: I set the repository variable
-`DOCKERHUB_USERNAME` to that Docker ID and store the access token in the Actions secret `DOCKERHUB_TOKEN`. Changing the
-GitHub owner does not rename published images.
+`DOCKERHUB_USERNAME` to that Docker ID. I use two separate Actions secrets: a read-only `DOCKER_SCOUT_TOKEN` for
+[image verification](container-security.md) and a write-enabled `DOCKERHUB_TOKEN` only for publication.
+Changing the GitHub owner does not rename published images.
 
 Pull requests and normal pushes to `main` cannot publish. Only a matching `v*` tag or a manual run on `main` can publish
 the explicit release version after all gates pass. The publish job loads the already-tested image archive, scans again,
