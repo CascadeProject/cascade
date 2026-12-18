@@ -1,42 +1,282 @@
 [
-  {"name":"Produce","key":0,"minVersion":3,"maxVersion":12,"coverage":"acks 0/1/all, flexible schemas, idempotence, transaction V2 enrollment"},
-  {"name":"Fetch","key":1,"minVersion":6,"maxVersion":6,"coverage":"High watermark, last stable offset, read_committed"},
-  {"name":"ListOffsets","key":2,"minVersion":2,"maxVersion":2,"coverage":"Earliest/latest offsets"},
-  {"name":"Metadata","key":3,"minVersion":4,"maxVersion":12,"coverage":"Legacy and flexible broker/topic/partition discovery"},
-  {"name":"OffsetCommit","key":8,"minVersion":5,"maxVersion":10,"coverage":"Classic and modern member fencing, flexible schemas"},
-  {"name":"OffsetFetch","key":9,"minVersion":4,"maxVersion":10,"coverage":"Requested/all and multi-group acknowledged reads"},
-  {"name":"FindCoordinator","key":10,"minVersion":2,"maxVersion":2,"coverage":"Group and transaction routing"},
-  {"name":"JoinGroup","key":11,"minVersion":5,"maxVersion":5,"coverage":"Classic group join"},
-  {"name":"Heartbeat","key":12,"minVersion":3,"maxVersion":3,"coverage":"Classic group liveness"},
-  {"name":"LeaveGroup","key":13,"minVersion":2,"maxVersion":2,"coverage":"Classic group departure"},
-  {"name":"SyncGroup","key":14,"minVersion":3,"maxVersion":3,"coverage":"Classic group assignment"},
-  {"name":"DescribeGroups","key":15,"minVersion":0,"maxVersion":4,"coverage":"Acknowledged group administration"},
-  {"name":"ListGroups","key":16,"minVersion":0,"maxVersion":5,"coverage":"Acknowledged group administration"},
-  {"name":"SaslHandshake","key":17,"minVersion":1,"maxVersion":1,"coverage":"PLAIN, SCRAM-256/512, OAUTHBEARER negotiation"},
-  {"name":"ApiVersions","key":18,"minVersion":0,"maxVersion":4,"coverage":"Legacy and flexible response schemas"},
-  {"name":"CreateTopics","key":19,"minVersion":2,"maxVersion":2,"coverage":"Quorum-committed topic creation"},
-  {"name":"InitProducerId","key":22,"minVersion":0,"maxVersion":5,"coverage":"Durable IDs, retries, and fencing"},
-  {"name":"AddPartitionsToTxn","key":24,"minVersion":0,"maxVersion":5,"coverage":"Enrollment and verify-only admission"},
-  {"name":"AddOffsetsToTxn","key":25,"minVersion":0,"maxVersion":4,"coverage":"Transactional group enrollment"},
-  {"name":"EndTxn","key":26,"minVersion":0,"maxVersion":5,"coverage":"V2 epoch bumps and retry-stable outcomes"},
-  {"name":"TxnOffsetCommit","key":28,"minVersion":0,"maxVersion":5,"coverage":"Transactional offsets and stale-member fencing"},
-  {"name":"DescribeAcls","key":29,"minVersion":1,"maxVersion":1,"coverage":"Kafka ACL administration"},
-  {"name":"CreateAcls","key":30,"minVersion":1,"maxVersion":1,"coverage":"Kafka ACL administration"},
-  {"name":"DeleteAcls","key":31,"minVersion":1,"maxVersion":1,"coverage":"Kafka ACL administration"},
-  {"name":"DescribeConfigs","key":32,"minVersion":2,"maxVersion":2,"coverage":"Non-sensitive broker/topic configuration"},
-  {"name":"SaslAuthenticate","key":36,"minVersion":1,"maxVersion":1,"coverage":"PLAIN, SCRAM-256/512, OAUTHBEARER exchange"},
-  {"name":"DeleteGroups","key":42,"minVersion":0,"maxVersion":2,"coverage":"Empty-group and offset deletion"},
-  {"name":"IncrementalAlterConfigs","key":44,"minVersion":0,"maxVersion":0,"coverage":"Topic retention/cleanup changes"},
-  {"name":"AlterPartitionReassignments","key":45,"minVersion":0,"maxVersion":0,"coverage":"Online replica movement"},
-  {"name":"ListPartitionReassignments","key":46,"minVersion":0,"maxVersion":0,"coverage":"Online replica movement inspection"},
-  {"name":"OffsetDelete","key":47,"minVersion":0,"maxVersion":0,"coverage":"Protected selected-offset deletion"},
-  {"name":"DescribeQuorum","key":55,"minVersion":0,"maxVersion":2,"coverage":"Controller epoch, voters, endpoints"},
-  {"name":"DescribeCluster","key":60,"minVersion":0,"maxVersion":2,"coverage":"Cluster identity, controller, brokers, fencing, authorized operations"},
-  {"name":"DescribeProducers","key":61,"minVersion":0,"maxVersion":0,"coverage":"Producer state inspection"},
-  {"name":"DescribeTransactions","key":65,"minVersion":0,"maxVersion":0,"coverage":"Transaction administration"},
-  {"name":"ListTransactions","key":66,"minVersion":0,"maxVersion":2,"coverage":"Transaction administration and filters"},
-  {"name":"ConsumerGroupHeartbeat","key":68,"minVersion":0,"maxVersion":1,"coverage":"Modern group protocol and assignment"},
-  {"name":"ConsumerGroupDescribe","key":69,"minVersion":0,"maxVersion":1,"coverage":"Modern group administration"},
-  {"name":"AddRaftVoter","key":80,"minVersion":0,"maxVersion":1,"coverage":"Durable joint-consensus admission"},
-  {"name":"RemoveRaftVoter","key":81,"minVersion":0,"maxVersion":0,"coverage":"Durable joint-consensus removal"}
+  {
+    "name": "Produce",
+    "key": 0,
+    "minVersion": 3,
+    "maxVersion": 12,
+    "coverage": "acks 0/1/all, flexible schemas, idempotence, transaction V2 enrollment"
+  },
+  {
+    "name": "Fetch",
+    "key": 1,
+    "minVersion": 6,
+    "maxVersion": 6,
+    "coverage": "High watermark, last stable offset, read_committed"
+  },
+  {
+    "name": "ListOffsets",
+    "key": 2,
+    "minVersion": 2,
+    "maxVersion": 2,
+    "coverage": "Earliest/latest offsets"
+  },
+  {
+    "name": "Metadata",
+    "key": 3,
+    "minVersion": 4,
+    "maxVersion": 12,
+    "coverage": "Legacy and flexible broker/topic/partition discovery"
+  },
+  {
+    "name": "OffsetCommit",
+    "key": 8,
+    "minVersion": 5,
+    "maxVersion": 10,
+    "coverage": "Classic and modern member fencing, flexible schemas"
+  },
+  {
+    "name": "OffsetFetch",
+    "key": 9,
+    "minVersion": 4,
+    "maxVersion": 10,
+    "coverage": "Requested/all and multi-group acknowledged reads"
+  },
+  {
+    "name": "FindCoordinator",
+    "key": 10,
+    "minVersion": 2,
+    "maxVersion": 2,
+    "coverage": "Group and transaction routing"
+  },
+  {
+    "name": "JoinGroup",
+    "key": 11,
+    "minVersion": 5,
+    "maxVersion": 5,
+    "coverage": "Classic group join"
+  },
+  {
+    "name": "Heartbeat",
+    "key": 12,
+    "minVersion": 3,
+    "maxVersion": 3,
+    "coverage": "Classic group liveness"
+  },
+  {
+    "name": "LeaveGroup",
+    "key": 13,
+    "minVersion": 2,
+    "maxVersion": 2,
+    "coverage": "Classic group departure"
+  },
+  {
+    "name": "SyncGroup",
+    "key": 14,
+    "minVersion": 3,
+    "maxVersion": 3,
+    "coverage": "Classic group assignment"
+  },
+  {
+    "name": "DescribeGroups",
+    "key": 15,
+    "minVersion": 0,
+    "maxVersion": 4,
+    "coverage": "Acknowledged group administration"
+  },
+  {
+    "name": "ListGroups",
+    "key": 16,
+    "minVersion": 0,
+    "maxVersion": 5,
+    "coverage": "Acknowledged group administration"
+  },
+  {
+    "name": "SaslHandshake",
+    "key": 17,
+    "minVersion": 1,
+    "maxVersion": 1,
+    "coverage": "PLAIN, SCRAM-256/512, OAUTHBEARER negotiation"
+  },
+  {
+    "name": "ApiVersions",
+    "key": 18,
+    "minVersion": 0,
+    "maxVersion": 4,
+    "coverage": "Legacy and flexible response schemas"
+  },
+  {
+    "name": "CreateTopics",
+    "key": 19,
+    "minVersion": 2,
+    "maxVersion": 2,
+    "coverage": "Quorum-committed topic creation"
+  },
+  {
+    "name": "InitProducerId",
+    "key": 22,
+    "minVersion": 0,
+    "maxVersion": 5,
+    "coverage": "Durable IDs, retries, and fencing"
+  },
+  {
+    "name": "AddPartitionsToTxn",
+    "key": 24,
+    "minVersion": 0,
+    "maxVersion": 5,
+    "coverage": "Enrollment and verify-only admission"
+  },
+  {
+    "name": "AddOffsetsToTxn",
+    "key": 25,
+    "minVersion": 0,
+    "maxVersion": 4,
+    "coverage": "Transactional group enrollment"
+  },
+  {
+    "name": "EndTxn",
+    "key": 26,
+    "minVersion": 0,
+    "maxVersion": 5,
+    "coverage": "V2 epoch bumps and retry-stable outcomes"
+  },
+  {
+    "name": "TxnOffsetCommit",
+    "key": 28,
+    "minVersion": 0,
+    "maxVersion": 5,
+    "coverage": "Transactional offsets and stale-member fencing"
+  },
+  {
+    "name": "DescribeAcls",
+    "key": 29,
+    "minVersion": 1,
+    "maxVersion": 1,
+    "coverage": "Kafka ACL administration"
+  },
+  {
+    "name": "CreateAcls",
+    "key": 30,
+    "minVersion": 1,
+    "maxVersion": 1,
+    "coverage": "Kafka ACL administration"
+  },
+  {
+    "name": "DeleteAcls",
+    "key": 31,
+    "minVersion": 1,
+    "maxVersion": 1,
+    "coverage": "Kafka ACL administration"
+  },
+  {
+    "name": "DescribeConfigs",
+    "key": 32,
+    "minVersion": 2,
+    "maxVersion": 2,
+    "coverage": "Non-sensitive broker/topic configuration"
+  },
+  {
+    "name": "SaslAuthenticate",
+    "key": 36,
+    "minVersion": 1,
+    "maxVersion": 1,
+    "coverage": "PLAIN, SCRAM-256/512, OAUTHBEARER exchange"
+  },
+  {
+    "name": "DeleteGroups",
+    "key": 42,
+    "minVersion": 0,
+    "maxVersion": 2,
+    "coverage": "Empty-group and offset deletion"
+  },
+  {
+    "name": "IncrementalAlterConfigs",
+    "key": 44,
+    "minVersion": 0,
+    "maxVersion": 0,
+    "coverage": "Topic retention/cleanup changes"
+  },
+  {
+    "name": "AlterPartitionReassignments",
+    "key": 45,
+    "minVersion": 0,
+    "maxVersion": 0,
+    "coverage": "Online replica movement"
+  },
+  {
+    "name": "ListPartitionReassignments",
+    "key": 46,
+    "minVersion": 0,
+    "maxVersion": 0,
+    "coverage": "Online replica movement inspection"
+  },
+  {
+    "name": "OffsetDelete",
+    "key": 47,
+    "minVersion": 0,
+    "maxVersion": 0,
+    "coverage": "Protected selected-offset deletion"
+  },
+  {
+    "name": "DescribeQuorum",
+    "key": 55,
+    "minVersion": 0,
+    "maxVersion": 2,
+    "coverage": "Controller epoch, voters, endpoints"
+  },
+  {
+    "name": "DescribeCluster",
+    "key": 60,
+    "minVersion": 0,
+    "maxVersion": 2,
+    "coverage": "Cluster identity, controller, brokers, fencing, authorized operations"
+  },
+  {
+    "name": "DescribeProducers",
+    "key": 61,
+    "minVersion": 0,
+    "maxVersion": 0,
+    "coverage": "Producer state inspection"
+  },
+  {
+    "name": "DescribeTransactions",
+    "key": 65,
+    "minVersion": 0,
+    "maxVersion": 0,
+    "coverage": "Transaction administration"
+  },
+  {
+    "name": "ListTransactions",
+    "key": 66,
+    "minVersion": 0,
+    "maxVersion": 2,
+    "coverage": "Transaction administration and filters"
+  },
+  {
+    "name": "ConsumerGroupHeartbeat",
+    "key": 68,
+    "minVersion": 0,
+    "maxVersion": 1,
+    "coverage": "Modern group protocol and assignment"
+  },
+  {
+    "name": "ConsumerGroupDescribe",
+    "key": 69,
+    "minVersion": 0,
+    "maxVersion": 1,
+    "coverage": "Modern group administration"
+  },
+  {
+    "name": "AddRaftVoter",
+    "key": 80,
+    "minVersion": 0,
+    "maxVersion": 1,
+    "coverage": "Durable joint-consensus admission"
+  },
+  {
+    "name": "RemoveRaftVoter",
+    "key": 81,
+    "minVersion": 0,
+    "maxVersion": 0,
+    "coverage": "Durable joint-consensus removal"
+  }
 ]
