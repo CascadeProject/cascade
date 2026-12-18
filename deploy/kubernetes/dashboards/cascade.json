@@ -1,123 +1,339 @@
 {
-  "annotations": {"list": []},
+  "annotations": {
+    "list": []
+  },
   "editable": false,
   "graphTooltip": 1,
   "panels": [
     {
       "type": "stat",
       "title": "Brokers up",
-      "targets": [{"expr": "sum(cascade_broker_up)", "refId": "A"}],
-      "gridPos": {"h": 4, "w": 4, "x": 0, "y": 0}
+      "targets": [
+        {
+          "expr": "sum(cascade_broker_up)",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 0,
+        "y": 0
+      }
     },
     {
       "type": "stat",
       "title": "Fenced brokers",
-      "targets": [{"expr": "sum(cascade_broker_fenced)", "refId": "A"}],
-      "gridPos": {"h": 4, "w": 4, "x": 4, "y": 0}
+      "targets": [
+        {
+          "expr": "sum(cascade_broker_fenced)",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 4,
+        "y": 0
+      }
     },
     {
       "type": "stat",
       "title": "Usable disk",
-      "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []},
-      "targets": [{"expr": "min(cascade_disk_usable_bytes)", "refId": "A"}],
-      "gridPos": {"h": 4, "w": 4, "x": 8, "y": 0}
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "min(cascade_disk_usable_bytes)",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 8,
+        "y": 0
+      }
     },
     {
       "type": "stat",
       "title": "Pending flush",
-      "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []},
-      "targets": [{"expr": "sum(cascade_flush_pending_bytes)", "refId": "A"}],
-      "gridPos": {"h": 4, "w": 4, "x": 12, "y": 0}
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "sum(cascade_flush_pending_bytes)",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 12,
+        "y": 0
+      }
     },
     {
       "type": "stat",
       "title": "Active connections",
-      "targets": [{"expr": "sum(cascade_connections_active)", "refId": "A"}],
-      "gridPos": {"h": 4, "w": 4, "x": 16, "y": 0}
+      "targets": [
+        {
+          "expr": "sum(cascade_connections_active)",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 16,
+        "y": 0
+      }
     },
     {
       "type": "stat",
       "title": "In-flight requests",
-      "targets": [{"expr": "sum(cascade_requests_inflight)", "refId": "A"}],
-      "gridPos": {"h": 4, "w": 4, "x": 20, "y": 0}
+      "targets": [
+        {
+          "expr": "sum(cascade_requests_inflight)",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 20,
+        "y": 0
+      }
     },
     {
       "type": "timeseries",
       "title": "Kafka throughput",
-      "fieldConfig": {"defaults": {"unit": "Bps"}, "overrides": []},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "Bps"
+        },
+        "overrides": []
+      },
       "targets": [
-        {"expr": "sum(rate(cascade_request_bytes_total[5m]))", "legendFormat": "ingress", "refId": "A"},
-        {"expr": "sum(rate(cascade_response_bytes_total[5m]))", "legendFormat": "egress", "refId": "B"}
+        {
+          "expr": "sum(rate(cascade_request_bytes_total[5m]))",
+          "legendFormat": "ingress",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(rate(cascade_response_bytes_total[5m]))",
+          "legendFormat": "egress",
+          "refId": "B"
+        }
       ],
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 4}
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 4
+      }
     },
     {
       "type": "timeseries",
       "title": "Request rate and failures",
       "targets": [
-        {"expr": "sum(rate(cascade_requests_total[5m]))", "legendFormat": "requests", "refId": "A"},
-        {"expr": "sum(rate(cascade_request_failures_total[5m]))", "legendFormat": "failures", "refId": "B"}
+        {
+          "expr": "sum(rate(cascade_requests_total[5m]))",
+          "legendFormat": "requests",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(rate(cascade_request_failures_total[5m]))",
+          "legendFormat": "failures",
+          "refId": "B"
+        }
       ],
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 4}
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 4
+      }
     },
     {
       "type": "timeseries",
       "title": "JVM heap",
-      "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
       "targets": [
-        {"expr": "cascade_jvm_heap_used_bytes", "legendFormat": "node {{node_id}} used", "refId": "A"},
-        {"expr": "cascade_jvm_heap_max_bytes", "legendFormat": "node {{node_id}} max", "refId": "B"}
+        {
+          "expr": "cascade_jvm_heap_used_bytes",
+          "legendFormat": "node {{node_id}} used",
+          "refId": "A"
+        },
+        {
+          "expr": "cascade_jvm_heap_max_bytes",
+          "legendFormat": "node {{node_id}} max",
+          "refId": "B"
+        }
       ],
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 12}
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 12
+      }
     },
     {
       "type": "timeseries",
       "title": "Quota throttle time",
-      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []},
-      "targets": [{"expr": "sum by (quota) (rate(cascade_traffic_quota_throttle_seconds_total[5m]))", "legendFormat": "{{quota}}", "refId": "A"}],
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 12}
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "sum by (quota) (rate(cascade_traffic_quota_throttle_seconds_total[5m]))",
+          "legendFormat": "{{quota}}",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 12
+      }
     },
     {
       "type": "timeseries",
       "title": "Acknowledged coordinator reads",
       "targets": [
-        {"expr": "sum(rate(cascade_coordinator_offset_read_snapshots_total[5m]))", "legendFormat": "offset snapshots", "refId": "A"},
-        {"expr": "sum(rate(cascade_coordinator_offset_read_keys_total[5m]))", "legendFormat": "offset keys", "refId": "B"},
-        {"expr": "sum(rate(cascade_coordinator_stable_offset_snapshots_total[5m]))", "legendFormat": "stable offsets", "refId": "C"},
-        {"expr": "sum(rate(cascade_coordinator_transaction_visibility_snapshots_total[5m]))", "legendFormat": "transaction visibility", "refId": "D"}
+        {
+          "expr": "sum(rate(cascade_coordinator_offset_read_snapshots_total[5m]))",
+          "legendFormat": "offset snapshots",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(rate(cascade_coordinator_offset_read_keys_total[5m]))",
+          "legendFormat": "offset keys",
+          "refId": "B"
+        },
+        {
+          "expr": "sum(rate(cascade_coordinator_stable_offset_snapshots_total[5m]))",
+          "legendFormat": "stable offsets",
+          "refId": "C"
+        },
+        {
+          "expr": "sum(rate(cascade_coordinator_transaction_visibility_snapshots_total[5m]))",
+          "legendFormat": "transaction visibility",
+          "refId": "D"
+        }
       ],
-      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 20}
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 20
+      }
     },
     {
       "type": "timeseries",
       "title": "Consumer group administration",
       "targets": [
-        {"expr": "sum(rate(cascade_coordinator_group_list_snapshots_total[5m]))", "legendFormat": "list requests", "refId": "A"},
-        {"expr": "sum(rate(cascade_coordinator_group_list_entries_total[5m]))", "legendFormat": "listed groups", "refId": "B"},
-        {"expr": "sum(rate(cascade_coordinator_group_describe_snapshots_total[5m]))", "legendFormat": "describe requests", "refId": "C"},
-        {"expr": "sum(rate(cascade_coordinator_group_describe_hits_total[5m]))", "legendFormat": "describe hits", "refId": "D"},
-        {"expr": "sum(rate(cascade_coordinator_group_delete_attempts_total[5m]))", "legendFormat": "delete attempts", "refId": "E"},
-        {"expr": "sum(rate(cascade_coordinator_group_delete_failures_total[5m]))", "legendFormat": "delete failures", "refId": "F"}
+        {
+          "expr": "sum(rate(cascade_coordinator_group_list_snapshots_total[5m]))",
+          "legendFormat": "list requests",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(rate(cascade_coordinator_group_list_entries_total[5m]))",
+          "legendFormat": "listed groups",
+          "refId": "B"
+        },
+        {
+          "expr": "sum(rate(cascade_coordinator_group_describe_snapshots_total[5m]))",
+          "legendFormat": "describe requests",
+          "refId": "C"
+        },
+        {
+          "expr": "sum(rate(cascade_coordinator_group_describe_hits_total[5m]))",
+          "legendFormat": "describe hits",
+          "refId": "D"
+        },
+        {
+          "expr": "sum(rate(cascade_coordinator_group_delete_attempts_total[5m]))",
+          "legendFormat": "delete attempts",
+          "refId": "E"
+        },
+        {
+          "expr": "sum(rate(cascade_coordinator_group_delete_failures_total[5m]))",
+          "legendFormat": "delete failures",
+          "refId": "F"
+        }
       ],
-      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 28}
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 28
+      }
     },
     {
       "type": "timeseries",
       "title": "Distributed quota coordination",
       "targets": [
-        {"expr": "sum(rate(cascade_distributed_quota_reservations_total[5m]))", "legendFormat": "reservations", "refId": "A"},
-        {"expr": "sum(rate(cascade_distributed_quota_forwarded_total[5m]))", "legendFormat": "forwarded", "refId": "B"},
-        {"expr": "sum(rate(cascade_distributed_quota_failures_total[5m]))", "legendFormat": "failures", "refId": "C"},
-        {"expr": "sum(rate(cascade_distributed_quota_configuration_mismatches_total[5m]))", "legendFormat": "configuration mismatches", "refId": "D"}
+        {
+          "expr": "sum(rate(cascade_distributed_quota_reservations_total[5m]))",
+          "legendFormat": "reservations",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(rate(cascade_distributed_quota_forwarded_total[5m]))",
+          "legendFormat": "forwarded",
+          "refId": "B"
+        },
+        {
+          "expr": "sum(rate(cascade_distributed_quota_failures_total[5m]))",
+          "legendFormat": "failures",
+          "refId": "C"
+        },
+        {
+          "expr": "sum(rate(cascade_distributed_quota_configuration_mismatches_total[5m]))",
+          "legendFormat": "configuration mismatches",
+          "refId": "D"
+        }
       ],
-      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 36}
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 36
+      }
     }
   ],
   "refresh": "15s",
   "schemaVersion": 41,
-  "tags": ["cascade", "kafka"],
-  "templating": {"list": []},
-  "time": {"from": "now-6h", "to": "now"},
+  "tags": [
+    "cascade",
+    "kafka"
+  ],
+  "templating": {
+    "list": []
+  },
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
   "timezone": "browser",
   "title": "Cascade production overview",
   "uid": "cascade-production",
