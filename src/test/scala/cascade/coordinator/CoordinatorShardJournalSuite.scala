@@ -9,6 +9,20 @@ final class CoordinatorShardJournalSuite extends FunSuite:
   private val transaction = CoordinatorTransactionId(10L, 20L)
   private val delta = CoordinatorDelta(2L, Vector(CoordinatorShardUpdate(shard, 0L, Vector(1, 2, 3).map(_.toByte))))
 
+  test("a first open creates missing journal directories before opening the channel") {
+    val root = Files.createTempDirectory("cascade-new-shard")
+    val directory = root.resolve("journals")
+    val path = CoordinatorShardJournal.path(directory, shard)
+    val prepare = CoordinatorQuorumRecord.prepare(transaction, delta)
+    try
+      Using.resource(CoordinatorShardJournal(path, shard))(_.append(prepare))
+      Using.resource(CoordinatorShardJournal(path, shard))(log => assertEquals(log.entries, Vector(prepare)))
+    finally
+      Files.deleteIfExists(path): Unit
+      Files.deleteIfExists(directory): Unit
+      Files.delete(root)
+  }
+
   test("forces and recovers an ordered shard transaction") {
     val directory = Files.createTempDirectory("cascade-shard-journal")
     val path = CoordinatorShardJournal.path(directory, shard)

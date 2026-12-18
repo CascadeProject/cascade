@@ -25,8 +25,9 @@ final case class CoordinatorShardJournalSnapshot(
 final class CoordinatorShardJournal(path: Path, val shard: Int) extends AutoCloseable:
   require(CoordinatorShard.valid(shard), "invalid coordinator shard ID")
   private val target = path.toAbsolutePath.normalize()
-  Option(target.getParent).foreach(Files.createDirectories(_))
-  private var channel = openChannel(target)
+  private var channel =
+    Option(target.getParent).foreach(Files.createDirectories(_))
+    openChannel(target)
   private var recovered = Option(ArrayBuffer.empty[CoordinatorQuorumRecord])
   private var statistics = CoordinatorShardJournalSnapshot()
   private var appendPosition = recover()
