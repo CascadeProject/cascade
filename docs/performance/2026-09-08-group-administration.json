@@ -19,7 +19,11 @@
   "checkpoint_failures": 172,
   "delta_bytes": 4882507,
   "full_image_bytes": 94791248,
-  "owner_ids": [1, 2, 3],
+  "owner_ids": [
+    1,
+    2,
+    3
+  ],
   "controller_failover": true,
   "restart_recovery": true,
   "journal_delta_bytes": 383832,
