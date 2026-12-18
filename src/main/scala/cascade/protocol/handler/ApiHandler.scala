@@ -8,19 +8,20 @@ type ApiHandlerFunction = (RequestHeader, ByteCursor, ConnectionSession) => Opti
 /** One cohesive Kafka API domain registered with the broker dispatcher. */
 trait ApiHandler:
   def apiKeys: Set[Short]
+
   def handle(apiKey: Short, header: RequestHeader, body: ByteCursor, session: ConnectionSession): Option[Array[Byte]]
 
-abstract class DomainApiHandler private[handler] (private val routes: Map[Short, ApiHandlerFunction]) extends ApiHandler:
+abstract class DomainApiHandler private[handler](private val routes: Map[Short, ApiHandlerFunction]) extends ApiHandler:
   require(routes.nonEmpty, "an API handler must own at least one API key")
 
   final override val apiKeys: Set[Short] = routes.keySet
 
   final override def handle(
-      apiKey: Short,
-      header: RequestHeader,
-      body: ByteCursor,
-      session: ConnectionSession
-  ): Option[Array[Byte]] =
+                             apiKey: Short,
+                             header: RequestHeader,
+                             body: ByteCursor,
+                             session: ConnectionSession
+                           ): Option[Array[Byte]] =
     routes.getOrElse(apiKey, throw IllegalArgumentException(s"API key $apiKey is not owned by ${getClass.getSimpleName}"))(
       header,
       body,
@@ -41,7 +42,7 @@ final class AdminApiHandler(routes: Map[Short, ApiHandlerFunction]) extends Doma
 
 final class SecurityApiHandler(routes: Map[Short, ApiHandlerFunction]) extends DomainApiHandler(routes)
 
-final class ApiHandlerRegistry private (private val handlers: Map[Short, ApiHandler]):
+final class ApiHandlerRegistry private(private val handlers: Map[Short, ApiHandler]):
   def handlerFor(apiKey: Short): Option[ApiHandler] = handlers.get(apiKey)
 
   def apiKeys: Set[Short] = handlers.keySet

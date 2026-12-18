@@ -15,13 +15,10 @@ final class ReloadablePeerIdentities(path: Path, reloadIntervalMillis: Long):
     reloadIfDue()
     policy.get().authorize(nodeId, principal)
 
-  def nodeIds: Set[Int] =
-    reloadIfDue()
-    policy.get().nodeIds
-
-  def lastReloadError: Option[String] =
-    reloadIfDue()
-    reloadError.get()
+  private def reloadIfDue(): Unit =
+    val now = System.nanoTime()
+    val deadline = nextReloadNanos.get()
+    if now >= deadline && nextReloadNanos.compareAndSet(deadline, Long.MaxValue) then reloadNow(): Unit
 
   def reloadNow(): Boolean = synchronized {
     try
@@ -36,12 +33,15 @@ final class ReloadablePeerIdentities(path: Path, reloadIntervalMillis: Long):
         false
   }
 
-  private def reloadIfDue(): Unit =
-    val now = System.nanoTime()
-    val deadline = nextReloadNanos.get()
-    if now >= deadline && nextReloadNanos.compareAndSet(deadline, Long.MaxValue) then reloadNow(): Unit
-
   private def deadlineFromNow(): Long =
     val intervalNanos = reloadIntervalMillis * 1_000_000L
     val now = System.nanoTime()
     if Long.MaxValue - now < intervalNanos then Long.MaxValue else now + intervalNanos
+
+  def nodeIds: Set[Int] =
+    reloadIfDue()
+    policy.get().nodeIds
+
+  def lastReloadError: Option[String] =
+    reloadIfDue()
+    reloadError.get()

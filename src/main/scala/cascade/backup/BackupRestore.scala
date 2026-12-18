@@ -8,22 +8,6 @@ import scala.jdk.CollectionConverters.*
 final case class BackupVerification(manifest: BackupManifest, totalBytes: Long)
 
 object BackupRestore:
-  def verify(backupDirectory: Path): BackupVerification =
-    val backup = backupDirectory.toAbsolutePath.normalize()
-    require(Files.isDirectory(backup), s"backup is not a directory: $backup")
-    val manifestPath = backup.resolve(BackupManifest.FileName)
-    require(Files.isRegularFile(manifestPath) && !Files.isSymbolicLink(manifestPath), "backup manifest is missing or unsafe")
-    val manifest = BackupManifest.read(manifestPath)
-    val expected = manifest.entries.map(_.relativePath).toSet
-    val actual = backupFiles(backup).filterNot(_ == BackupManifest.FileName).toSet
-    require(actual == expected, "backup contents do not match the manifest")
-    manifest.entries.foreach { entry =>
-      val path = entry.resolveUnder(backup)
-      require(Files.size(path) == entry.length, s"backup length mismatch: ${entry.relativePath}")
-      require(Sha256.file(path) == entry.sha256, s"backup checksum mismatch: ${entry.relativePath}")
-    }
-    BackupVerification(manifest, manifest.entries.map(_.length).sum)
-
   def restore(backupDirectory: Path, targetDirectory: Path): BackupVerification =
     val backup = backupDirectory.toAbsolutePath.normalize()
     val target = targetDirectory.toAbsolutePath.normalize()
@@ -55,6 +39,22 @@ object BackupRestore:
       verified
     finally
       if !published then cleanupStaging(staging, parent, prefix)
+
+  def verify(backupDirectory: Path): BackupVerification =
+    val backup = backupDirectory.toAbsolutePath.normalize()
+    require(Files.isDirectory(backup), s"backup is not a directory: $backup")
+    val manifestPath = backup.resolve(BackupManifest.FileName)
+    require(Files.isRegularFile(manifestPath) && !Files.isSymbolicLink(manifestPath), "backup manifest is missing or unsafe")
+    val manifest = BackupManifest.read(manifestPath)
+    val expected = manifest.entries.map(_.relativePath).toSet
+    val actual = backupFiles(backup).filterNot(_ == BackupManifest.FileName).toSet
+    require(actual == expected, "backup contents do not match the manifest")
+    manifest.entries.foreach { entry =>
+      val path = entry.resolveUnder(backup)
+      require(Files.size(path) == entry.length, s"backup length mismatch: ${entry.relativePath}")
+      require(Sha256.file(path) == entry.sha256, s"backup checksum mismatch: ${entry.relativePath}")
+    }
+    BackupVerification(manifest, manifest.entries.map(_.length).sum)
 
   private def backupFiles(backup: Path): Vector[String] =
     val paths = Files.walk(backup)

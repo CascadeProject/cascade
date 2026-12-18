@@ -20,12 +20,13 @@ final class RequestAdmission(maxInFlight: Int):
       rejected.incrementAndGet(): Unit
       None
 
-  def snapshot: RequestAdmissionSnapshot = RequestAdmissionSnapshot(active.get(), rejected.get())
-
   private def release(): Unit =
     active.decrementAndGet(): Unit
     permits.release()
 
-final class RequestLease private[security] (release: () => Unit) extends AutoCloseable:
+  def snapshot: RequestAdmissionSnapshot = RequestAdmissionSnapshot(active.get(), rejected.get())
+
+final class RequestLease private[security](release: () => Unit) extends AutoCloseable:
   private val closed = AtomicBoolean(false)
+
   override def close(): Unit = if closed.compareAndSet(false, true) then release()

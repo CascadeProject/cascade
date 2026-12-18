@@ -1,8 +1,8 @@
 package cascade.storage
 
+import java.nio.channels.{ClosedChannelException, FileChannel}
 import java.nio.file.StandardCopyOption.{ATOMIC_MOVE, REPLACE_EXISTING}
 import java.nio.file.{AtomicMoveNotSupportedException, Files, Path}
-import java.nio.channels.{ClosedChannelException, FileChannel}
 import scala.jdk.CollectionConverters.*
 
 /** Atomic rename protocols make interrupted deletion/replacement recoverable on startup. */
@@ -14,6 +14,14 @@ private[cascade] object AtomicFileLifecycle:
     val marked = path.resolveSibling(path.getFileName.toString + DeletedSuffix)
     move(path, marked, replace = true)
     marked
+
+  private def move(source: Path, target: Path, replace: Boolean): Unit =
+    val options = if replace then Array(ATOMIC_MOVE, REPLACE_EXISTING) else Array(ATOMIC_MOVE)
+    try Files.move(source, target, options *): Unit
+    catch
+      case _: AtomicMoveNotSupportedException =>
+        if replace then Files.move(source, target, REPLACE_EXISTING): Unit
+        else Files.move(source, target): Unit
 
   def purgeMarked(path: Path): Unit = Files.deleteIfExists(path): Unit
 
@@ -48,11 +56,3 @@ private[cascade] object AtomicFileLifecycle:
       try channel.force(false)
       catch case _: ClosedChannelException => ()
       finally if channel.isOpen then channel.close()
-
-  private def move(source: Path, target: Path, replace: Boolean): Unit =
-    val options = if replace then Array(ATOMIC_MOVE, REPLACE_EXISTING) else Array(ATOMIC_MOVE)
-    try Files.move(source, target, options*): Unit
-    catch
-      case _: AtomicMoveNotSupportedException =>
-        if replace then Files.move(source, target, REPLACE_EXISTING): Unit
-        else Files.move(source, target): Unit

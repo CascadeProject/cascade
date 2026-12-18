@@ -2,7 +2,8 @@ package cascade.cluster
 
 import cascade.concurrent.IoLock
 import cascade.protocol.{ByteCursor, ByteWriter, ProtocolException}
-import cascade.security.{PeerSecurityConfig, PeerSecurityProtocol, PeerTlsClient, ReloadableTlsContext, TlsConfig}
+import cascade.security.*
+
 import java.io.{BufferedInputStream, BufferedOutputStream, DataInputStream, DataOutputStream}
 import java.net.{InetSocketAddress, Socket}
 import java.util.concurrent.ConcurrentHashMap
@@ -11,18 +12,20 @@ import scala.jdk.CollectionConverters.*
 
 trait PeerTransport extends AutoCloseable:
   def call(node: ClusterNode, apiKey: Short, payload: Array[Byte], timeoutMillis: Int): ByteCursor
+
   // Legacy transports and fault-injection wrappers still go through their normal v0 call path.
   def coordinatorStateProbe(node: ClusterNode, timeoutMillis: Int): ByteCursor =
     call(node, InternalApi.CoordinatorStateQuery, Array.emptyByteArray, timeoutMillis)
+
   def capabilities(node: ClusterNode, timeoutMillis: Int): PeerCapabilities = PeerCapabilities.Legacy100
 
 /** Persistent, ordered peer connections; failed sockets are discarded and recreated by the next call. */
 final class PeerClient(
-    localNodeId: Int = -1,
-    security: PeerSecurityConfig = PeerSecurityConfig(),
-    tls: Option[TlsConfig] = None,
-    tlsContext: Option[ReloadableTlsContext] = None
-) extends PeerTransport:
+                        localNodeId: Int = -1,
+                        security: PeerSecurityConfig = PeerSecurityConfig(),
+                        tls: Option[TlsConfig] = None,
+                        tlsContext: Option[ReloadableTlsContext] = None
+                      ) extends PeerTransport:
   require(localNodeId >= -1, "local peer node ID must be -1 or non-negative")
   private val clientId = if localNodeId < 0 then "cascade-peer" else s"cascade-peer:$localNodeId"
   private val tlsClient = security.protocol match
@@ -64,18 +67,18 @@ final class PeerClient(
     capabilities
 
   private def callVersion(
-      node: ClusterNode,
-      apiKey: Short,
-      apiVersion: Short,
-      payload: Array[Byte],
-      timeoutMillis: Int
-  ): ByteCursor =
+                           node: ClusterNode,
+                           apiKey: Short,
+                           apiVersion: Short,
+                           payload: Array[Byte],
+                           timeoutMillis: Int
+                         ): ByteCursor =
     if closed.get() then throw IllegalStateException("peer client is closed")
     val lane = apiKey match
       case InternalApi.CoordinatorShardPrepare | InternalApi.CoordinatorShardDecide |
-          InternalApi.CoordinatorShardCommit | InternalApi.CoordinatorShardFinalize |
-          InternalApi.CoordinatorShardAbort | InternalApi.CoordinatorShardRecover |
-          InternalApi.CoordinatorDecisionQuery | InternalApi.CoordinatorStateQuery => shardConnections
+           InternalApi.CoordinatorShardCommit | InternalApi.CoordinatorShardFinalize |
+           InternalApi.CoordinatorShardAbort | InternalApi.CoordinatorShardRecover |
+           InternalApi.CoordinatorDecisionQuery | InternalApi.CoordinatorStateQuery => shardConnections
       case _ => connections
     val connection = lane.computeIfAbsent(node, target => PeerConnection(target, clientId, tlsClient))
     if closed.get() then
@@ -93,10 +96,10 @@ final class PeerClient(
       tlsClient.foreach(_.close())
 
 private final class PeerConnection(
-    node: ClusterNode,
-    clientId: String,
-    tlsClient: Option[PeerTlsClient]
-) extends AutoCloseable:
+                                    node: ClusterNode,
+                                    clientId: String,
+                                    tlsClient: Option[PeerTlsClient]
+                                  ) extends AutoCloseable:
   private val MaximumResponseBytes = 128 * 1024 * 1024
   private val exchange = IoLock()
   private var closed = false
@@ -106,12 +109,12 @@ private final class PeerConnection(
   private var tlsGeneration = -1L
 
   def call(
-      apiKey: Short,
-      apiVersion: Short,
-      payload: Array[Byte],
-      timeoutMillis: Int,
-      correlationId: Int
-  ): ByteCursor = exchange.exclusive {
+            apiKey: Short,
+            apiVersion: Short,
+            payload: Array[Byte],
+            timeoutMillis: Int,
+            correlationId: Int
+          ): ByteCursor = exchange.exclusive {
     if closed then throw IllegalStateException("peer connection is closed")
     // Keep exchanges ordered within each lane. Invalidate a failed socket before a
     // queued caller can read a late response or reconnect on an orphaned lane.
@@ -123,12 +126,12 @@ private final class PeerConnection(
   }
 
   private def requestResponse(
-      apiKey: Short,
-      apiVersion: Short,
-      payload: Array[Byte],
-      timeoutMillis: Int,
-      correlationId: Int
-  ): ByteCursor =
+                               apiKey: Short,
+                               apiVersion: Short,
+                               payload: Array[Byte],
+                               timeoutMillis: Int,
+                               correlationId: Int
+                             ): ByteCursor =
     ensureConnected(timeoutMillis)
     val request = ByteWriter(payload.length + 32)
       .writeShort(apiKey)
@@ -152,21 +155,6 @@ private final class PeerConnection(
     if receivedCorrelation != correlationId then
       throw ProtocolException(s"peer correlation mismatch: expected $correlationId, got $receivedCorrelation")
     cursor
-
-  override def close(): Unit = exchange.exclusive {
-    closed = true
-    disconnect()
-  }
-
-  private def disconnect(): Unit =
-    Option(socket).foreach { value =>
-      try value.close()
-      catch case _: Throwable => ()
-    }
-    socket = null
-    input = null
-    output = null
-    tlsGeneration = -1L
 
   private def ensureConnected(timeoutMillis: Int): Unit =
     if socket != null && tlsClient.exists(_.generation != tlsGeneration) then disconnect()
@@ -198,3 +186,18 @@ private final class PeerConnection(
           connected.close()
           throw error
     else socket.asInstanceOf[Socket].setSoTimeout(timeoutMillis)
+
+  private def disconnect(): Unit =
+    Option(socket).foreach { value =>
+      try value.close()
+      catch case _: Throwable => ()
+    }
+    socket = null
+    input = null
+    output = null
+    tlsGeneration = -1L
+
+  override def close(): Unit = exchange.exclusive {
+    closed = true
+    disconnect()
+  }

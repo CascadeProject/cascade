@@ -1,6 +1,7 @@
 package cascade.security
 
 import cascade.storage.AtomicFileLifecycle
+
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets
@@ -22,28 +23,10 @@ final class ReloadableAuthorizer(path: Path, superUsers: Set[String], reloadInte
     reloadIfDue()
     authorizer.get().authorize(principal, operation, resource, host)
 
-  def authorizeAny(principals: Set[String], operation: AclOperation, resource: Resource, host: String = "*"): Boolean =
-    reloadIfDue()
-    authorizer.get().authorizeAny(principals, operation, resource, host)
-
-  def rules: Vector[AclRule] =
-    reloadIfDue()
-    authorizer.get().rules
-
-  def createRules(additions: Vector[AclRule]): Either[String, Unit] = mutate { current =>
-    current ++ additions.filterNot(current.contains)
-  }
-
-  def deleteRules(filter: AclFilter): Either[String, Vector[AclRule]] = synchronized {
-    try
-      val current = AclAuthorizer.parse(normalizedPath)
-      val removed = current.filter(_.matchesFilter(filter))
-      persist(current.filterNot(removed.contains))
-      Right(removed)
-    catch case NonFatal(error) => Left(message(error))
-  }
-
-  def lastReloadError: Option[String] = reloadError.get()
+  private def reloadIfDue(): Unit =
+    val now = System.nanoTime()
+    val deadline = nextReloadNanos.get()
+    if now >= deadline && nextReloadNanos.compareAndSet(deadline, Long.MaxValue) then reloadNow(): Unit
 
   def reloadNow(): Boolean = synchronized {
     try
@@ -54,6 +37,18 @@ final class ReloadableAuthorizer(path: Path, superUsers: Set[String], reloadInte
         reloadError.set(Some(message(error)))
         nextReloadNanos.set(deadlineFromNow())
         false
+  }
+
+  def authorizeAny(principals: Set[String], operation: AclOperation, resource: Resource, host: String = "*"): Boolean =
+    reloadIfDue()
+    authorizer.get().authorizeAny(principals, operation, resource, host)
+
+  def rules: Vector[AclRule] =
+    reloadIfDue()
+    authorizer.get().rules
+
+  def createRules(additions: Vector[AclRule]): Either[String, Unit] = mutate { current =>
+    current ++ additions.filterNot(current.contains)
   }
 
   private def mutate(update: Vector[AclRule] => Vector[AclRule]): Either[String, Unit] = synchronized {
@@ -84,17 +79,23 @@ final class ReloadableAuthorizer(path: Path, superUsers: Set[String], reloadInte
     reloadError.set(None)
     nextReloadNanos.set(deadlineFromNow())
 
-  private def reloadIfDue(): Unit =
-    val now = System.nanoTime()
-    val deadline = nextReloadNanos.get()
-    if now >= deadline && nextReloadNanos.compareAndSet(deadline, Long.MaxValue) then reloadNow(): Unit
-
   private def deadlineFromNow(): Long =
     val intervalNanos = reloadIntervalMillis * 1_000_000L
     val now = System.nanoTime()
     if Long.MaxValue - now < intervalNanos then Long.MaxValue else now + intervalNanos
 
   private def message(error: Throwable): String = Option(error.getMessage).getOrElse(error.getClass.getSimpleName)
+
+  def deleteRules(filter: AclFilter): Either[String, Vector[AclRule]] = synchronized {
+    try
+      val current = AclAuthorizer.parse(normalizedPath)
+      val removed = current.filter(_.matchesFilter(filter))
+      persist(current.filterNot(removed.contains))
+      Right(removed)
+    catch case NonFatal(error) => Left(message(error))
+  }
+
+  def lastReloadError: Option[String] = reloadError.get()
 
 object ReloadableAuthorizer:
   def apply(path: Path, superUsers: Set[String], reloadIntervalMillis: Long): ReloadableAuthorizer =

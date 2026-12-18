@@ -5,19 +5,19 @@ import java.security.SecureRandom
 import java.util.{Arrays, Base64}
 
 sealed trait ScramStep
+
 final case class ScramChallenge(bytes: Array[Byte]) extends ScramStep
+
 final case class ScramSuccess(principal: String, bytes: Array[Byte]) extends ScramStep
+
 final case class ScramFailure(message: String, bytes: Array[Byte]) extends ScramStep
 
-final class ScramServerSession private[security] (
-    mechanism: SaslMechanism,
-    lookup: String => Option[ScramCredential],
-    newServerNonce: () => String = ScramServerSession.secureNonce
-):
+final class ScramServerSession private[security](
+                                                  mechanism: SaslMechanism,
+                                                  lookup: String => Option[ScramCredential],
+                                                  newServerNonce: () => String = ScramServerSession.secureNonce
+                                                ):
   require(mechanism.scram, "SCRAM server session requires a SCRAM mechanism")
-
-  private enum Phase:
-    case Initial, Challenged, Complete
 
   private var phase = Phase.Initial
   private var principal = ""
@@ -31,9 +31,9 @@ final class ScramServerSession private[security] (
   def evaluate(token: Array[Byte]): ScramStep = synchronized {
     try
       phase match
-        case Phase.Initial    => begin(token)
+        case Phase.Initial => begin(token)
         case Phase.Challenged => finish(token)
-        case Phase.Complete   => failure("SCRAM exchange is already complete", "e=other-error")
+        case Phase.Complete => failure("SCRAM exchange is already complete", "e=other-error")
     catch
       case _: IllegalArgumentException => failure("invalid SCRAM message", "e=invalid-encoding")
   }
@@ -72,6 +72,9 @@ final class ScramServerSession private[security] (
     credential = null
     ScramFailure(message, response.getBytes(StandardCharsets.UTF_8))
 
+  private enum Phase:
+    case Initial, Challenged, Complete
+
 object ScramServerSession:
   private val random = SecureRandom()
   private val synthetic = SaslMechanism.Supported.filter(_.scram).map { mechanism =>
@@ -88,18 +91,18 @@ object ScramServerSession:
       Arrays.fill(randomBytes, 0.toByte)
   }.toMap
 
+  def apply(
+             mechanism: SaslMechanism,
+             lookup: String => Option[ScramCredential]
+           ): ScramServerSession = new ScramServerSession(mechanism, lookup)
+
   private[security] def syntheticCredential(mechanism: SaslMechanism): ScramCredential = synthetic(mechanism)
 
-  def apply(
-      mechanism: SaslMechanism,
-      lookup: String => Option[ScramCredential]
-  ): ScramServerSession = new ScramServerSession(mechanism, lookup)
-
   private[security] def apply(
-      mechanism: SaslMechanism,
-      lookup: String => Option[ScramCredential],
-      newServerNonce: () => String
-  ): ScramServerSession = new ScramServerSession(mechanism, lookup, newServerNonce)
+                               mechanism: SaslMechanism,
+                               lookup: String => Option[ScramCredential],
+                               newServerNonce: () => String
+                             ): ScramServerSession = new ScramServerSession(mechanism, lookup, newServerNonce)
 
   private[security] def secureNonce(): String =
     val bytes = new Array[Byte](24)

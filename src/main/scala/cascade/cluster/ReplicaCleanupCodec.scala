@@ -4,11 +4,11 @@ import cascade.protocol.{ByteCursor, ByteWriter}
 import cascade.storage.{PartitionCleanupDecision, PartitionCleanupPlan}
 
 private[cascade] final case class ReplicaCleanupRequest(
-    topic: String,
-    partition: Int,
-    leaderId: Int,
-    decision: PartitionCleanupDecision
-):
+                                                         topic: String,
+                                                         partition: Int,
+                                                         leaderId: Int,
+                                                         decision: PartitionCleanupDecision
+                                                       ):
   require(topic.nonEmpty, "cleanup topic must not be empty")
   require(partition >= 0, "cleanup partition must be non-negative")
   require(leaderId >= 0, "cleanup leader ID must be non-negative")

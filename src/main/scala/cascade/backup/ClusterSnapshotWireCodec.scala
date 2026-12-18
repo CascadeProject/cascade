@@ -1,6 +1,7 @@
 package cascade.backup
 
 import cascade.protocol.{ByteCursor, ByteWriter}
+
 import java.util.UUID
 
 private[cascade] final case class SnapshotPrepareRequest(identity: ClusterSnapshotIdentity, leaseMillis: Long):
@@ -18,8 +19,20 @@ private[cascade] object ClusterSnapshotWireCodec:
     cursor.ensureFullyRead()
     request
 
+  private def readIdentity(cursor: ByteCursor): ClusterSnapshotIdentity =
+    val (most, least) = cursor.readUuid()
+    ClusterSnapshotIdentity(UUID(most, least), cursor.readInt(), cursor.readLong(), cursor.readLong(), cursor.readString())
+
   def encodeCapture(request: SnapshotCaptureRequest): Array[Byte] =
     writeIdentity(ByteWriter(), request.identity).writeString(request.targetDirectory).result()
+
+  private def writeIdentity(writer: ByteWriter, identity: ClusterSnapshotIdentity): ByteWriter =
+    writer
+      .writeUuid(identity.snapshotId.getMostSignificantBits, identity.snapshotId.getLeastSignificantBits)
+      .writeInt(identity.controllerId)
+      .writeLong(identity.controllerTerm)
+      .writeLong(identity.metadataVersion)
+      .writeString(identity.metadataSha256)
 
   def decodeCapture(cursor: ByteCursor): SnapshotCaptureRequest =
     val request = SnapshotCaptureRequest(readIdentity(cursor), cursor.readString())
@@ -63,16 +76,4 @@ private[cascade] object ClusterSnapshotWireCodec:
     )
     cursor.ensureFullyRead()
     artifact
-
-  private def writeIdentity(writer: ByteWriter, identity: ClusterSnapshotIdentity): ByteWriter =
-    writer
-      .writeUuid(identity.snapshotId.getMostSignificantBits, identity.snapshotId.getLeastSignificantBits)
-      .writeInt(identity.controllerId)
-      .writeLong(identity.controllerTerm)
-      .writeLong(identity.metadataVersion)
-      .writeString(identity.metadataSha256)
-
-  private def readIdentity(cursor: ByteCursor): ClusterSnapshotIdentity =
-    val (most, least) = cursor.readUuid()
-    ClusterSnapshotIdentity(UUID(most, least), cursor.readInt(), cursor.readLong(), cursor.readLong(), cursor.readString())
 

@@ -1,38 +1,39 @@
 package cascade.coordinator
 
-import cascade.concurrent.IoLock
-
 import cascade.cluster.{ClusterFeature, ClusterManager, CoordinatorMetadata}
-import cascade.delivery.DeliveryCoordinator
-import cascade.delivery.DeliveryCodec
+import cascade.concurrent.IoLock
+import cascade.delivery.{DeliveryCodec, DeliveryCoordinator}
 import cascade.group.{GroupCodec, GroupCoordinator}
-import java.util.concurrent.{Executors, ScheduledExecutorService, TimeUnit}
+
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.{Executors, ScheduledExecutorService, TimeUnit}
 
 /** Installs atomic images and submits only changed shards after capability activation. */
 final class CoordinatorStateMachine(
-    cluster: ClusterManager,
-    groups: GroupCoordinator,
-    delivery: DeliveryCoordinator
-) extends CoordinatorCheckpoint,
-      AutoCloseable:
+                                     cluster: ClusterManager,
+                                     groups: GroupCoordinator,
+                                     delivery: DeliveryCoordinator
+                                   ) extends CoordinatorCheckpoint,
+  AutoCloseable:
   private val closed = AtomicBoolean(false)
   private val stateLock = IoLock()
+  private val snapshots = CoordinatorSnapshotCache()
+  private val metrics = CoordinatorMetrics()
+  private val expirationExecutor: ScheduledExecutorService =
+    Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("cascade-coordinator-expirer").factory())
   private var installedVersion = -1L
   private var installed = CoordinatorMetadata.Empty
   private var baseline = Vector.empty[Vector[Byte]]
   private var installedGroupOwnerTerm = -1L
   private var serviceRefreshPending = false
-  private val snapshots = CoordinatorSnapshotCache()
-  private val metrics = CoordinatorMetrics()
+
   def metricsSnapshot: CoordinatorMetricsSnapshot = metrics.snapshot
-  private val expirationExecutor: ScheduledExecutorService =
-    Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("cascade-coordinator-expirer").factory())
 
   cluster.attachCoordinatorInstaller(install)
   groups.attachCheckpoint(() => commitDomain(CoordinatorDomain.Group))
   delivery.attachCheckpoint(new CoordinatorCheckpoint:
     override def commit(): Boolean = commitDomain(CoordinatorDomain.Transaction)
+
     override def commitCombined(): Boolean =
       commitDomains(Set(CoordinatorDomain.Group, CoordinatorDomain.Transaction))
   )
@@ -52,11 +53,6 @@ final class CoordinatorStateMachine(
 
   override def commit(): Boolean = commitDomains(Set(CoordinatorDomain.Group))
 
-  override def commitCombined(): Boolean =
-    commitDomains(Set(CoordinatorDomain.Group, CoordinatorDomain.Transaction))
-
-  private def commitDomain(domain: CoordinatorDomain): Boolean = commitDomains(Set(domain))
-
   private def commitDomains(domains: Set[CoordinatorDomain]): Boolean = {
     val started = System.nanoTime()
     val (groupImage, acknowledgedGroup) = groups.stagedImages
@@ -65,7 +61,7 @@ final class CoordinatorStateMachine(
     val acknowledged = snapshots.capture(acknowledgedGroup, acknowledgedDelivery)
     val (base, before, after, intendedShards) = stateLock.exclusive {
       val eligible = Vector(CoordinatorDomain.Group, CoordinatorDomain.Transaction).filter(domains).flatMap {
-        case CoordinatorDomain.Group       => 0 until CoordinatorShard.Buckets
+        case CoordinatorDomain.Group => 0 until CoordinatorShard.Buckets
         case CoordinatorDomain.Transaction => CoordinatorShard.Buckets until CoordinatorShard.Count
       }
       val intended = eligible.filter(shard => candidate.payloads(shard) != acknowledged.payloads(shard)).toVector
@@ -101,22 +97,6 @@ final class CoordinatorStateMachine(
     committed
   }
 
-  override def close(): Unit =
-    if closed.compareAndSet(false, true) then
-      expirationExecutor.close()
-
-  private[coordinator] def install(metadata: CoordinatorMetadata): Unit =
-    val selected = stateLock.exclusive(selectLatest(metadata).nonEmpty)
-    if selected then
-      groups.installLatestImage(() => stateLock.exclusive {
-        val candidate = installed
-        val renewSessions = installedGroupOwnerTerm < 0L || candidate.ownerTerm != installedGroupOwnerTerm
-        installedGroupOwnerTerm = candidate.ownerTerm
-        candidate.groupImage -> renewSessions
-      })
-      delivery.installLatestImage(() => stateLock.exclusive(installed.deliveryImage))
-      cluster.coordinatorStateInstalled(metadata)
-
   private[coordinator] def recordLatest(metadata: CoordinatorMetadata, shards: Vector[Int]): Unit = stateLock.exclusive {
     val candidate = if installedVersion < 0L then metadata
     else CoordinatorShardState.mergeMonotonic(installed, metadata).getOrElse(installed)
@@ -132,6 +112,27 @@ final class CoordinatorStateMachine(
     // the independent service may still be applying a coalesced image callback.
     cluster.coordinatorShardsInstalled(candidate, shards)
   }
+
+  override def commitCombined(): Boolean =
+    commitDomains(Set(CoordinatorDomain.Group, CoordinatorDomain.Transaction))
+
+  override def close(): Unit =
+    if closed.compareAndSet(false, true) then
+      expirationExecutor.close()
+
+  private def commitDomain(domain: CoordinatorDomain): Boolean = commitDomains(Set(domain))
+
+  private[coordinator] def install(metadata: CoordinatorMetadata): Unit =
+    val selected = stateLock.exclusive(selectLatest(metadata).nonEmpty)
+    if selected then
+      groups.installLatestImage(() => stateLock.exclusive {
+        val candidate = installed
+        val renewSessions = installedGroupOwnerTerm < 0L || candidate.ownerTerm != installedGroupOwnerTerm
+        installedGroupOwnerTerm = candidate.ownerTerm
+        candidate.groupImage -> renewSessions
+      })
+      delivery.installLatestImage(() => stateLock.exclusive(installed.deliveryImage))
+      cluster.coordinatorStateInstalled(metadata)
 
   private def selectLatest(metadata: CoordinatorMetadata): Option[(CoordinatorMetadata, Boolean)] = {
     val candidate =

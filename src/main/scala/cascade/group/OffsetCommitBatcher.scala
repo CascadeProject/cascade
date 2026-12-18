@@ -1,24 +1,17 @@
 package cascade.group
 
 import cascade.protocol.Errors
+
 import java.util.concurrent.{CompletableFuture, TimeUnit, TimeoutException}
 import scala.collection.mutable
 import scala.util.control.NonFatal
 
 /** One bounded worker per clustered broker. No queue monitor is held during coordinator I/O. */
 final class OffsetCommitBatcher(
-    config: OffsetBatchConfig,
-    publish: (Vector[OffsetCommitCommand], Int => Short) => Vector[Short],
-    owns: String => Boolean
-) extends AutoCloseable:
-  private final class Entry(val command: OffsetCommitCommand):
-    val bytes = command.retainedBytes
-    val enqueued = System.nanoTime()
-    val result = CompletableFuture[Short]()
-    var claimed = false
-    var publishing = false
-    var cancelled = false
-
+                                 config: OffsetBatchConfig,
+                                 publish: (Vector[OffsetCommitCommand], Int => Short) => Vector[Short],
+                                 owns: String => Boolean
+                               ) extends AutoCloseable:
   private val monitor = Object()
   private val queue = mutable.ArrayDeque.empty[Entry]
   private var pendingRequests = 0
@@ -45,7 +38,7 @@ final class OffsetCommitBatcher(
     val admitted = monitor.synchronized {
       if closed then false
       else if entry.bytes > config.maxBytes || pendingRequests >= config.maxPendingRequests ||
-          entry.bytes > config.maxPendingBytes - pendingBytes then false
+        entry.bytes > config.maxPendingBytes - pendingBytes then false
       else
         queue.append(entry)
         pendingRequests += 1
@@ -57,7 +50,9 @@ final class OffsetCommitBatcher(
         true
     }
     if !admitted then
-      monitor.synchronized { rejected += 1L }
+      monitor.synchronized {
+        rejected += 1L
+      }
       if closed then Errors.CoordinatorNotAvailable
       else if entry.bytes > config.maxBytes then Errors.InvalidRequest
       else Errors.RequestTimedOut
@@ -92,6 +87,47 @@ final class OffsetCommitBatcher(
         monitor.notifyAll()
       true
   }
+
+  private def complete(entry: Entry, code: Short): Unit = monitor.synchronized {
+    if !entry.result.isDone then
+      completed += 1L
+      if code != Errors.None then failed += 1L
+      entry.result.complete(code): Unit
+  }
+
+  private def release(entry: Entry): Unit =
+    pendingRequests -= 1
+    pendingBytes -= entry.bytes
+
+  override def close(): Unit =
+    stopPending()
+    if Thread.currentThread() ne worker then
+      // Do not interrupt an active quorum publication or close its storage underneath it.
+      var interrupted = false
+      try
+        while worker.isAlive do
+          try worker.join()
+          catch case _: InterruptedException => interrupted = true
+      finally if interrupted then Thread.currentThread().interrupt()
+
+  private def run(): Unit =
+    try
+      while !closed do
+        val batch = takeBatch()
+        if batch.nonEmpty then
+          try
+            val results = publish(batch.map(_.command), index => admission(batch(index)))
+            require(results.size == batch.size, "offset batch result count mismatch")
+            batch.zip(results).foreach((entry, code) => complete(entry, code))
+          catch case NonFatal(_) => batch.foreach(entry => complete(entry, Errors.CoordinatorNotAvailable))
+          finally monitor.synchronized {
+            // Even a fatal worker exit must release callers; no successful result is overwritten.
+            batch.foreach { entry =>
+              complete(entry, Errors.CoordinatorNotAvailable)
+              release(entry)
+            }
+          }
+    finally stopPending()
 
   private def takeBatch(): Vector[Entry] = monitor.synchronized {
     while queue.isEmpty && !closed do monitor.wait()
@@ -128,36 +164,6 @@ final class OffsetCommitBatcher(
     if gate != Errors.None then gate
     else if owns(entry.command.groupId) then Errors.None else Errors.NotCoordinator
 
-  private def run(): Unit =
-    try
-      while !closed do
-        val batch = takeBatch()
-        if batch.nonEmpty then
-          try
-            val results = publish(batch.map(_.command), index => admission(batch(index)))
-            require(results.size == batch.size, "offset batch result count mismatch")
-            batch.zip(results).foreach((entry, code) => complete(entry, code))
-          catch case NonFatal(_) => batch.foreach(entry => complete(entry, Errors.CoordinatorNotAvailable))
-          finally monitor.synchronized {
-            // Even a fatal worker exit must release callers; no successful result is overwritten.
-            batch.foreach { entry =>
-              complete(entry, Errors.CoordinatorNotAvailable)
-              release(entry)
-            }
-          }
-    finally stopPending()
-
-  private def release(entry: Entry): Unit =
-    pendingRequests -= 1
-    pendingBytes -= entry.bytes
-
-  private def complete(entry: Entry, code: Short): Unit = monitor.synchronized {
-    if !entry.result.isDone then
-      completed += 1L
-      if code != Errors.None then failed += 1L
-      entry.result.complete(code): Unit
-  }
-
   private def stopPending(): Unit = monitor.synchronized {
     closed = true
     queue.foreach { entry =>
@@ -169,13 +175,10 @@ final class OffsetCommitBatcher(
     monitor.notifyAll()
   }
 
-  override def close(): Unit =
-    stopPending()
-    if Thread.currentThread() ne worker then
-      // Do not interrupt an active quorum publication or close its storage underneath it.
-      var interrupted = false
-      try
-        while worker.isAlive do
-          try worker.join()
-          catch case _: InterruptedException => interrupted = true
-      finally if interrupted then Thread.currentThread().interrupt()
+  private final class Entry(val command: OffsetCommitCommand):
+    val bytes = command.retainedBytes
+    val enqueued = System.nanoTime()
+    val result = CompletableFuture[Short]()
+    var claimed = false
+    var publishing = false
+    var cancelled = false

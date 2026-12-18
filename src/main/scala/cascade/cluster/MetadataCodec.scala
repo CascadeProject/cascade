@@ -58,6 +58,20 @@ object MetadataCodec:
     if format >= 9 then writer.writeArray(metadata.coordinator.shardVersions)(writer.writeLong)
     writer.result()
 
+  private def writeVoters(writer: ByteWriter, voters: Vector[QuorumVoter]): Unit =
+    writer.writeArray(voters) { voter =>
+      writer.writeInt(voter.id)
+      writer.writeString(voter.node.host)
+      writer.writeInt(voter.node.port)
+      writer.writeLong(voter.directoryId.mostSignificantBits)
+      writer.writeLong(voter.directoryId.leastSignificantBits): Unit
+    }: Unit
+
+  private def cleanupPolicyCode(policy: CleanupPolicy): Int = policy match
+    case CleanupPolicy.Delete => 0
+    case CleanupPolicy.Compact => 1
+    case CleanupPolicy.CompactDelete => 2
+
   def minimumRequiredFormat(metadata: ClusterMetadata): Short =
     if metadata.featureLevels.contains(ClusterFeature.IndependentCoordinator) then 12
     else if metadata.featureLevels.contains(ClusterFeature.ShardObjectStorage) then 11
@@ -128,15 +142,6 @@ object MetadataCodec:
     cursor.ensureFullyRead()
     ClusterMetadata(version, topics, controllerTerm, membership, coordinator.copy(shardVersions = shardVersions), featureLevels, unavailableBrokerIds)
 
-  private def writeVoters(writer: ByteWriter, voters: Vector[QuorumVoter]): Unit =
-    writer.writeArray(voters) { voter =>
-      writer.writeInt(voter.id)
-      writer.writeString(voter.node.host)
-      writer.writeInt(voter.node.port)
-      writer.writeLong(voter.directoryId.mostSignificantBits)
-      writer.writeLong(voter.directoryId.leastSignificantBits): Unit
-    }: Unit
-
   private def readVoters(cursor: ByteCursor): Vector[QuorumVoter] =
     cursor.readArray {
       val id = cursor.readInt()
@@ -145,11 +150,6 @@ object MetadataCodec:
       val directoryId = VoterDirectoryId(cursor.readLong(), cursor.readLong())
       QuorumVoter(ClusterNode(id, host, port), directoryId)
     }
-
-  private def cleanupPolicyCode(policy: CleanupPolicy): Int = policy match
-    case CleanupPolicy.Delete        => 0
-    case CleanupPolicy.Compact       => 1
-    case CleanupPolicy.CompactDelete => 2
 
   private def readCleanupPolicy(value: Byte): CleanupPolicy = value.toInt match
     case 0 => CleanupPolicy.Delete

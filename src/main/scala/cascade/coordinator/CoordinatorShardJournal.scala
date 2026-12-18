@@ -2,6 +2,7 @@ package cascade.coordinator
 
 import cascade.protocol.ProtocolException
 import cascade.storage.AtomicFileLifecycle
+
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -11,15 +12,15 @@ import java.util.zip.CRC32C
 import scala.collection.mutable.ArrayBuffer
 
 final case class CoordinatorShardJournalSnapshot(
-    records: Long = 0L,
-    bytes: Long = 0L,
-    forceNanos: Long = 0L,
-    truncatedBytes: Long = 0L,
-    compactions: Long = 0L,
-    checkpointBytes: Long = 0L,
-    reclaimedBytes: Long = 0L,
-    directoryForceSupported: Boolean = false
-)
+                                                  records: Long = 0L,
+                                                  bytes: Long = 0L,
+                                                  forceNanos: Long = 0L,
+                                                  truncatedBytes: Long = 0L,
+                                                  compactions: Long = 0L,
+                                                  checkpointBytes: Long = 0L,
+                                                  reclaimedBytes: Long = 0L,
+                                                  directoryForceSupported: Boolean = false
+                                                )
 
 /** Forced, checksummed transaction log for one virtual coordinator shard. */
 final class CoordinatorShardJournal private(
@@ -28,8 +29,9 @@ final class CoordinatorShardJournal private(
                                              retainEntries: Boolean,
                                              onReplay: (Long, CoordinatorQuorumRecord) => Unit
                                            ) extends AutoCloseable:
-  require(CoordinatorShard.valid(shard), "invalid coordinator shard ID")
   private val target = path.toAbsolutePath.normalize()
+
+  require(CoordinatorShard.valid(shard), "invalid coordinator shard ID")
   private var channel =
     Option(target.getParent).foreach(Files.createDirectories(_))
     openChannel(target)
@@ -46,11 +48,6 @@ final class CoordinatorShardJournal private(
   def this(path: Path, shard: Int) = this(path, shard, true, (_, _) => ())
 
   def entries: Vector[CoordinatorQuorumRecord] = synchronized(recovered.fold(Vector.empty[CoordinatorQuorumRecord])(_.toVector))
-
-  /** The store owns the live image after replay; never keep a second history of forced payloads. */
-  private[coordinator] def releaseReplay(): Unit = synchronized {
-    recovered = None
-  }
 
   def snapshot: CoordinatorShardJournalSnapshot = synchronized(statistics.copy(bytes = appendPosition))
 
@@ -69,6 +66,20 @@ final class CoordinatorShardJournal private(
     recovered.foreach(_ += record)
     statistics = statistics.copy(records = statistics.records + 1L, forceNanos = statistics.forceNanos + forced)
   }
+
+  private def writeFully(output: FileChannel, buffer: ByteBuffer): Unit =
+    while buffer.hasRemaining do
+      if output.write(buffer) <= 0 then throw ProtocolException("coordinator shard journal made no append progress")
+
+  private def frame(record: CoordinatorQuorumRecord): Array[Byte] =
+    val payload = CoordinatorQuorumRecordCodec.encode(record)
+    val checksum = CRC32C()
+    checksum.update(payload, 0, payload.length)
+    ByteBuffer.allocate(payload.length + 8)
+      .putInt(payload.length)
+      .put(payload)
+      .putInt(checksum.getValue.toInt)
+      .array()
 
   /** Atomically replaces history with a checkpoint plus unresolved transaction records. */
   def replace(records: Vector[CoordinatorQuorumRecord]): Unit = synchronized {
@@ -110,7 +121,35 @@ final class CoordinatorShardJournal private(
       if !published then Files.deleteIfExists(temporary): Unit
   }
 
+  private def validate(record: CoordinatorQuorumRecord): Unit =
+    record.delta.foreach { delta =>
+      if !delta.updates.exists(_.id == shard) then
+        throw IllegalArgumentException(s"prepare does not update coordinator shard $shard")
+    }
+    record.checkpoint.foreach { checkpoint =>
+      if checkpoint.shard != shard then throw IllegalArgumentException(s"checkpoint belongs to shard ${checkpoint.shard}")
+    }
+
+  private def openChannel(path: Path): FileChannel =
+    FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE)
+
+  private def forceDirectory(path: Path): Boolean =
+    try
+      val directory = FileChannel.open(path, StandardOpenOption.READ)
+      try directory.force(true)
+      finally directory.close()
+      true
+    catch
+      case _: AccessDeniedException if System.getProperty("os.name").startsWith("Windows") => false
+      case _: UnsupportedOperationException => false
+      case _: IOException => false
+
   override def close(): Unit = synchronized(channel.close())
+
+  /** The store owns the live image after replay; never keep a second history of forced payloads. */
+  private[coordinator] def releaseReplay(): Unit = synchronized {
+    recovered = None
+  }
 
   private def recover(consume: (Long, CoordinatorQuorumRecord) => Unit): Long =
     val size = channel.size()
@@ -151,49 +190,12 @@ final class CoordinatorShardJournal private(
       throw ProtocolException(s"coordinator shard $shard journal contains a foreign checkpoint")
     Some(record -> (position + length + 8L))
 
-  private def writeFully(output: FileChannel, buffer: ByteBuffer): Unit =
-    while buffer.hasRemaining do
-      if output.write(buffer) <= 0 then throw ProtocolException("coordinator shard journal made no append progress")
-
   private def readFully(buffer: ByteBuffer): Boolean =
     while buffer.hasRemaining do
       val count = channel.read(buffer)
       if count < 0 then return false
       if count == 0 then throw ProtocolException("coordinator shard journal made no read progress")
     true
-
-  private def validate(record: CoordinatorQuorumRecord): Unit =
-    record.delta.foreach { delta =>
-      if !delta.updates.exists(_.id == shard) then
-        throw IllegalArgumentException(s"prepare does not update coordinator shard $shard")
-    }
-    record.checkpoint.foreach { checkpoint =>
-      if checkpoint.shard != shard then throw IllegalArgumentException(s"checkpoint belongs to shard ${checkpoint.shard}")
-    }
-
-  private def frame(record: CoordinatorQuorumRecord): Array[Byte] =
-    val payload = CoordinatorQuorumRecordCodec.encode(record)
-    val checksum = CRC32C()
-    checksum.update(payload, 0, payload.length)
-    ByteBuffer.allocate(payload.length + 8)
-      .putInt(payload.length)
-      .put(payload)
-      .putInt(checksum.getValue.toInt)
-      .array()
-
-  private def openChannel(path: Path): FileChannel =
-    FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE)
-
-  private def forceDirectory(path: Path): Boolean =
-    try
-      val directory = FileChannel.open(path, StandardOpenOption.READ)
-      try directory.force(true)
-      finally directory.close()
-      true
-    catch
-      case _: AccessDeniedException if System.getProperty("os.name").startsWith("Windows") => false
-      case _: UnsupportedOperationException => false
-      case _: IOException => false
 
   /** Only the initial scan may repair a torn tail. An indexed reread must fail closed. */
   private[coordinator] def replayDelta(position: Long, id: CoordinatorTransactionId): CoordinatorDelta = synchronized {

@@ -1,10 +1,10 @@
 package cascade.storage
 
 import cascade.protocol.ProtocolException
+
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
-import java.nio.file.StandardOpenOption
-import java.nio.file.{Files, Path}
+import java.nio.file.{Files, Path, StandardOpenOption}
 import java.util.zip.CRC32C
 
 /** Fixed-size, double-buffered checkpoint for a partition's committed offset. */
@@ -50,6 +50,16 @@ private[storage] final class HighWatermarkCheckpoint(path: Path) extends AutoClo
       current = Some((generation, offset))
   }
 
+  private def ensureOpen(): Unit =
+    if closed then throw IllegalStateException("high-watermark checkpoint is closed")
+
+  private def writeFully(buffer: ByteBuffer, start: Long): Unit =
+    var position = start
+    while buffer.hasRemaining do
+      val written = channel.write(buffer, position)
+      if written <= 0 then throw ProtocolException("high-watermark checkpoint made no write progress")
+      position += written
+
   override def close(): Unit = synchronized {
     if !closed then
       closed = true
@@ -79,16 +89,6 @@ private[storage] final class HighWatermarkCheckpoint(path: Path) extends AutoClo
         magic == Magic && version == FormatVersion && generation >= 0L && offset >= 0L &&
           checksum.getValue.toInt == expectedChecksum
       )((generation, offset))
-
-  private def ensureOpen(): Unit =
-    if closed then throw IllegalStateException("high-watermark checkpoint is closed")
-
-  private def writeFully(buffer: ByteBuffer, start: Long): Unit =
-    var position = start
-    while buffer.hasRemaining do
-      val written = channel.write(buffer, position)
-      if written <= 0 then throw ProtocolException("high-watermark checkpoint made no write progress")
-      position += written
 
   private def readFully(buffer: ByteBuffer, start: Long): Unit =
     var position = start

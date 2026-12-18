@@ -7,10 +7,15 @@ private[security] sealed trait JsonValue
 
 private[security] object JsonValue:
   final case class ObjectValue(fields: Map[String, JsonValue]) extends JsonValue
+
   final case class ArrayValue(values: Vector[JsonValue]) extends JsonValue
+
   final case class StringValue(value: String) extends JsonValue
+
   final case class NumberValue(value: BigDecimal) extends JsonValue
+
   final case class BooleanValue(value: Boolean) extends JsonValue
+
   case object NullValue extends JsonValue
 
 private[security] object StrictJson:
@@ -30,6 +35,8 @@ private[security] object StrictJson:
           .toString
       catch case _: java.nio.charset.CharacterCodingException => invalid("JSON is not valid UTF-8")
     Parser(source).parseDocument()
+
+  private def invalid(message: String): Nothing = throw IllegalArgumentException(message)
 
   private final class Parser(source: String):
     private var index = 0
@@ -199,5 +206,3 @@ private[security] object StrictJson:
 
     private def isWhitespace(character: Char): Boolean =
       character == ' ' || character == '\t' || character == '\r' || character == '\n'
-
-  private def invalid(message: String): Nothing = throw IllegalArgumentException(message)

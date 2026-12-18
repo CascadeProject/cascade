@@ -1,12 +1,14 @@
 package cascade.operations
 
 import cascade.security.SaslMechanism
+
 import java.util.concurrent.atomic.AtomicLongArray
 
 final case class MechanismAuthenticationSnapshot(mechanism: String, successes: Long, failures: Long)
 
 final case class AuthenticationSnapshot(mechanisms: Vector[MechanismAuthenticationSnapshot]):
   def successes: Long = mechanisms.map(_.successes).sum
+
   def failures: Long = mechanisms.map(_.failures).sum
 
 object AuthenticationSnapshot:
@@ -24,11 +26,11 @@ final class AuthenticationMetrics:
 
   def recordFailure(mechanism: Option[String]): Unit = failures.incrementAndGet(index(mechanism)): Unit
 
+  private def index(mechanism: Option[String]): Int =
+    mechanism.flatMap(value => names.indices.find(index => names(index) == value)).getOrElse(names.size - 1)
+
   def snapshot: AuthenticationSnapshot = AuthenticationSnapshot(
     names.indices.map { index =>
       MechanismAuthenticationSnapshot(names(index), successes.get(index), failures.get(index))
     }.toVector
   )
-
-  private def index(mechanism: Option[String]): Int =
-    mechanism.flatMap(value => names.indices.find(index => names(index) == value)).getOrElse(names.size - 1)

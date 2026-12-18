@@ -14,16 +14,16 @@ object CleanupPolicy:
       case _ => throw IllegalArgumentException(s"unsupported cleanup policy: $value")
 
 final case class StorageLifecycleConfig(
-    cleanupPolicy: CleanupPolicy = CleanupPolicy.Delete,
-    retentionMillis: Long = 7L * 24 * 60 * 60 * 1000,
-    retentionBytes: Long = -1L,
-    lifecycleIntervalMillis: Long = 5L * 60 * 1000,
-    minimumFreeBytes: Long = 0L,
-    offsetRetentionMillis: Long = 7L * 24 * 60 * 60 * 1000,
-    journalCompactionBytes: Long = 64L * 1024 * 1024,
-    deleteRetentionMillis: Long = 24L * 60 * 60 * 1000,
-    compactionMaxBytesPerSecond: Long = -1L
-):
+                                         cleanupPolicy: CleanupPolicy = CleanupPolicy.Delete,
+                                         retentionMillis: Long = 7L * 24 * 60 * 60 * 1000,
+                                         retentionBytes: Long = -1L,
+                                         lifecycleIntervalMillis: Long = 5L * 60 * 1000,
+                                         minimumFreeBytes: Long = 0L,
+                                         offsetRetentionMillis: Long = 7L * 24 * 60 * 60 * 1000,
+                                         journalCompactionBytes: Long = 64L * 1024 * 1024,
+                                         deleteRetentionMillis: Long = 24L * 60 * 60 * 1000,
+                                         compactionMaxBytesPerSecond: Long = -1L
+                                       ):
   require(retentionMillis == -1L || retentionMillis > 0L, "retention time must be -1 or positive")
   require(retentionBytes == -1L || retentionBytes > 0L, "retention bytes must be -1 or positive")
   require(lifecycleIntervalMillis > 0L, "lifecycle interval must be positive")
@@ -34,10 +34,10 @@ final case class StorageLifecycleConfig(
   require(compactionMaxBytesPerSecond == -1L || compactionMaxBytesPerSecond > 0L, "compaction limit must be -1 or positive")
 
 final case class TopicLifecyclePolicy(
-    cleanupPolicy: CleanupPolicy,
-    retentionMillis: Long,
-    retentionBytes: Long
-):
+                                       cleanupPolicy: CleanupPolicy,
+                                       retentionMillis: Long,
+                                       retentionBytes: Long
+                                     ):
   require(retentionMillis == -1L || retentionMillis > 0L, "topic retention time must be -1 or positive")
   require(retentionBytes == -1L || retentionBytes > 0L, "topic retention bytes must be -1 or positive")
 
@@ -49,12 +49,12 @@ object TopicLifecyclePolicy:
     TopicLifecyclePolicy(config.cleanupPolicy, config.retentionMillis, config.retentionBytes)
 
 final case class LifecycleStatistics(
-    runs: Long,
-    retiredSegments: Long,
-    reclaimedBytes: Long,
-    compactedBatches: Long,
-    rejectedAppends: Long
-):
+                                      runs: Long,
+                                      retiredSegments: Long,
+                                      reclaimedBytes: Long,
+                                      compactedBatches: Long,
+                                      rejectedAppends: Long
+                                    ):
   def +(other: LifecycleStatistics): LifecycleStatistics =
     LifecycleStatistics(
       runs + other.runs,

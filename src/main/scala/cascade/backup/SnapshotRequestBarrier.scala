@@ -12,12 +12,6 @@ final class SnapshotRequestBarrier(clockNanos: () => Long = () => System.nanoTim
   private var leaseNanos = 0L
   private var stopping = false
 
-  /** Wake blocked admissions without releasing the lease of an active capture. */
-  private[cascade] def stopAdmission(): Unit = synchronized {
-    stopping = true
-    notifyAll()
-  }
-
   def enter(): AutoCloseable = synchronized {
     expireIfEligible()
     while !stopping && owner.nonEmpty do
@@ -31,6 +25,7 @@ final class SnapshotRequestBarrier(clockNanos: () => Long = () => System.nanoTim
     activeRequests = Math.addExact(activeRequests, 1)
     new AutoCloseable:
       private var closed = false
+
       override def close(): Unit = SnapshotRequestBarrier.this.synchronized {
         if !closed then
           closed = true
@@ -64,6 +59,7 @@ final class SnapshotRequestBarrier(clockNanos: () => Long = () => System.nanoTim
     captureCount = Math.addExact(captureCount, 1)
     new AutoCloseable:
       private var closed = false
+
       override def close(): Unit = SnapshotRequestBarrier.this.synchronized {
         if !closed then
           closed = true
@@ -80,13 +76,13 @@ final class SnapshotRequestBarrier(clockNanos: () => Long = () => System.nanoTim
     clearOwner()
   }
 
+  private def assertOwned(snapshotId: UUID): Unit =
+    if !owner.contains(snapshotId) then throw IllegalStateException(s"snapshot barrier is not owned by $snapshotId")
+
   def isOwnedBy(snapshotId: UUID): Boolean = synchronized {
     expireIfEligible()
     owner.contains(snapshotId)
   }
-
-  private def assertOwned(snapshotId: UUID): Unit =
-    if !owner.contains(snapshotId) then throw IllegalStateException(s"snapshot barrier is not owned by $snapshotId")
 
   private def expireIfEligible(): Unit =
     if owner.nonEmpty && captureCount == 0 && clockNanos() >= deadlineNanos then clearOwner()
@@ -96,3 +92,9 @@ final class SnapshotRequestBarrier(clockNanos: () => Long = () => System.nanoTim
     deadlineNanos = 0L
     leaseNanos = 0L
     notifyAll()
+
+  /** Wake blocked admissions without releasing the lease of an active capture. */
+  private[cascade] def stopAdmission(): Unit = synchronized {
+    stopping = true
+    notifyAll()
+  }

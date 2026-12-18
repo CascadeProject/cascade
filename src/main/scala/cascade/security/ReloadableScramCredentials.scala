@@ -23,9 +23,10 @@ final class ReloadableScramCredentials(path: Path, reloadIntervalMillis: Long):
     reloadIfDue()
     credentials.get().mechanisms
 
-  def lastReloadError: Option[String] =
-    reloadIfDue()
-    reloadError.get()
+  private def reloadIfDue(): Unit =
+    val now = System.nanoTime()
+    val deadline = nextReloadNanos.get()
+    if now >= deadline && nextReloadNanos.compareAndSet(deadline, Long.MaxValue) then reloadNow(): Unit
 
   def reloadNow(): Boolean = synchronized {
     try
@@ -40,12 +41,11 @@ final class ReloadableScramCredentials(path: Path, reloadIntervalMillis: Long):
         false
   }
 
-  private def reloadIfDue(): Unit =
-    val now = System.nanoTime()
-    val deadline = nextReloadNanos.get()
-    if now >= deadline && nextReloadNanos.compareAndSet(deadline, Long.MaxValue) then reloadNow(): Unit
-
   private def deadlineFromNow(): Long =
     val intervalNanos = reloadIntervalMillis * 1_000_000L
     val now = System.nanoTime()
     if Long.MaxValue - now < intervalNanos then Long.MaxValue else now + intervalNanos
+
+  def lastReloadError: Option[String] =
+    reloadIfDue()
+    reloadError.get()

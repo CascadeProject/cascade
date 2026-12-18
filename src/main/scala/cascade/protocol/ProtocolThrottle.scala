@@ -4,9 +4,9 @@ object ProtocolThrottle:
   def add(response: Array[Byte], apiKey: Short, delayMillis: Long): Unit =
     if delayMillis <= 0L then return
     val offset = apiKey match
-      case ApiKey.Fetch   => 8
+      case ApiKey.Fetch => 8
       case ApiKey.Produce => response.length - Integer.BYTES
-      case _              => return
+      case _ => return
     if offset < 8 || offset > response.length - Integer.BYTES then
       throw ProtocolException("response is too short for a throttle field")
     val current = readInt(response, offset)

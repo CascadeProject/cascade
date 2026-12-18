@@ -5,9 +5,9 @@ import java.nio.file.{Files, Path}
 import java.util.Base64
 import scala.jdk.CollectionConverters.*
 
-final class ScramCredentialStore private (
-    private val values: Map[(SaslMechanism, String), ScramCredential]
-):
+final class ScramCredentialStore private(
+                                          private val values: Map[(SaslMechanism, String), ScramCredential]
+                                        ):
   def credential(mechanism: SaslMechanism, user: String): Option[ScramCredential] = values.get(mechanism -> user)
 
   def principals: Set[String] = values.keysIterator.map(_._2).toSet
@@ -44,6 +44,27 @@ object ScramCredentialFile:
     }
     ScramCredentialStore(credentials)
 
+  private def parseCredential(
+                               mechanism: SaslMechanism,
+                               value: String,
+                               path: Path,
+                               line: Int
+                             ): ScramCredential =
+    val fields = value.split("\\$", -1)
+    if fields.length != 5 || fields(0) != algorithm(mechanism) then throw invalid(path, line)
+    try
+      ScramCredential.fromKeys(
+        mechanism,
+        fields(1).toInt,
+        Base64.getDecoder.decode(fields(2)),
+        Base64.getDecoder.decode(fields(3)),
+        Base64.getDecoder.decode(fields(4))
+      )
+    catch case error: IllegalArgumentException => throw invalid(path, line, error)
+
+  private def invalid(path: Path, line: Int, cause: Throwable | Null = null): IllegalArgumentException =
+    IllegalArgumentException(s"invalid SCRAM credential at ${path.getFileName}:$line", cause)
+
   def encode(mechanism: SaslMechanism, user: String, credential: ScramCredential): String =
     require(mechanism.scram && credential.mechanism == mechanism, "SCRAM mechanism does not match credential")
     ScramIdentity.validate(user)
@@ -57,28 +78,7 @@ object ScramCredentialFile:
       encoder.encodeToString(credential.serverKey)
     ).mkString("$")
 
-  private def parseCredential(
-      mechanism: SaslMechanism,
-      value: String,
-      path: Path,
-      line: Int
-  ): ScramCredential =
-    val fields = value.split("\\$", -1)
-    if fields.length != 5 || fields(0) != algorithm(mechanism) then throw invalid(path, line)
-    try
-      ScramCredential.fromKeys(
-        mechanism,
-        fields(1).toInt,
-        Base64.getDecoder.decode(fields(2)),
-        Base64.getDecoder.decode(fields(3)),
-        Base64.getDecoder.decode(fields(4))
-      )
-    catch case error: IllegalArgumentException => throw invalid(path, line, error)
-
   private def algorithm(mechanism: SaslMechanism): String = mechanism match
     case SaslMechanism.ScramSha256 => "scram-sha-256"
     case SaslMechanism.ScramSha512 => "scram-sha-512"
-    case mechanism                 => throw IllegalArgumentException(s"${mechanism.wireName} is not a SCRAM credential")
-
-  private def invalid(path: Path, line: Int, cause: Throwable | Null = null): IllegalArgumentException =
-    IllegalArgumentException(s"invalid SCRAM credential at ${path.getFileName}:$line", cause)
+    case mechanism => throw IllegalArgumentException(s"${mechanism.wireName} is not a SCRAM credential")

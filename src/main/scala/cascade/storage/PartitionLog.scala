@@ -1,33 +1,38 @@
 package cascade.storage
 
 import cascade.protocol.{CorruptRecordException, ProtocolException}
+
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
-import java.nio.file.StandardOpenOption
-import java.nio.file.{Files, Path}
+import java.nio.file.{Files, Path, StandardOpenOption}
 import java.security.MessageDigest
 import scala.collection.mutable.{ArrayBuffer, ArrayDeque, HashMap}
 import scala.jdk.CollectionConverters.*
 
 final case class AppendResult(baseOffset: Long, lastOffset: Long)
+
 final case class FetchResult(highWatermark: Long, lastStableOffset: Long, logStartOffset: Long, records: Array[Byte])
+
 final case class BatchFingerprint(
-    baseOffset: Long,
-    lastOffset: Long,
-    size: Int,
-    digestHigh: Long,
-    digestLow: Long
-)
+                                   baseOffset: Long,
+                                   lastOffset: Long,
+                                   size: Int,
+                                   digestHigh: Long,
+                                   digestLow: Long
+                                 )
 
 private final class BatchIndex(
-    val metadata: RecordBatchMetadata,
-    val position: Long,
-    val size: Int
-):
+                                val metadata: RecordBatchMetadata,
+                                val position: Long,
+                                val size: Int
+                              ):
   var prefixDigest: Option[(Long, Long)] = None
+
   def baseOffset: Long = metadata.baseOffset
+
   def lastOffset: Long = metadata.lastOffset
+
 private final case class FlushTarget(segment: LogSegment, bytes: Long, dirtySinceNanos: Long)
 
 private final class LogSegment(val baseOffset: Long, val path: Path):
@@ -56,15 +61,15 @@ object FlushStatistics:
   val Empty: FlushStatistics = FlushStatistics(0L, 0L, 0L, 0L)
 
 final class PartitionLog(
-    directory: Path,
-    maxSegmentBytes: Long = 128L * 1024 * 1024,
-    flushPolicy: FlushPolicy = FlushPolicy.Periodic,
-    flushIntervalMillis: Long = 1000L,
-    maxUnflushedBytes: Long = 64L * 1024 * 1024,
-    requestFlush: () => Unit = () => (),
-    lifecycleConfig: StorageLifecycleConfig = StorageLifecycleConfig(),
-    usableSpace: Option[() => Long] = None
-) extends AutoCloseable:
+                          directory: Path,
+                          maxSegmentBytes: Long = 128L * 1024 * 1024,
+                          flushPolicy: FlushPolicy = FlushPolicy.Periodic,
+                          flushIntervalMillis: Long = 1000L,
+                          maxUnflushedBytes: Long = 64L * 1024 * 1024,
+                          requestFlush: () => Unit = () => (),
+                          lifecycleConfig: StorageLifecycleConfig = StorageLifecycleConfig(),
+                          usableSpace: Option[() => Long] = None
+                        ) extends AutoCloseable:
   require(maxSegmentBytes >= 1024, "maxSegmentBytes must be at least 1 KiB")
   require(flushIntervalMillis > 0, "flush interval must be positive")
   require(maxUnflushedBytes > 0, "maximum unflushed bytes must be positive")
@@ -110,17 +115,7 @@ final class PartitionLog(
   private var rejectedAppends = 0L
   private var currentLifecycleConfig = lifecycleConfig
 
-  def highWatermark: Long = synchronized(committedOffset)
-
   def logEndOffset: Long = synchronized(nextOffset)
-
-  def logStartOffset: Long = synchronized {
-    segments.iterator.flatMap(_.index.headOption).map(_.baseOffset).nextOption().getOrElse(nextOffset)
-  }
-
-  private[storage] def updateLifecycleConfig(config: StorageLifecycleConfig): Unit = synchronized {
-    currentLifecycleConfig = config
-  }
 
   def append(recordSet: Array[Byte]): AppendResult = appendInternal(recordSet, commitImmediately = true)
 
@@ -129,6 +124,102 @@ final class PartitionLog(
       throw ProtocolException(s"replica offset mismatch: expected $expectedBaseOffset, log-end=$nextOffset")
     appendInternal(recordSet, commitImmediately = false)
   }
+
+  private def appendInternal(recordSet: Array[Byte], commitImmediately: Boolean): AppendResult =
+    var scheduleFlush = false
+    val result = synchronized {
+      ensureDiskCapacity(recordSet.length)
+      val prepared = RecordBatch.prepare(recordSet, nextOffset)
+      if prepared.isEmpty then throw ProtocolException("produce request contained an empty record set")
+      val firstOffset = prepared.head.baseOffset
+      prepared.foreach { batch =>
+        val segment = writableSegment(batch.bytes.length, batch.baseOffset)
+        val position = segment.channel.size()
+        writeFully(segment.channel, ByteBuffer.wrap(batch.bytes), position)
+        val metadata = RecordBatch.metadata(batch.bytes)
+        segment.index += BatchIndex(metadata, position, batch.bytes.length)
+        segment.timestampIndex.append(metadata)
+        segment.transactionIndex.append(metadata)
+        indexProducerBatch(metadata)
+        markDirty(segment, batch.bytes.length)
+        nextOffset = Math.addExact(batch.lastOffset, 1L)
+      }
+      flushPolicy match
+        case FlushPolicy.Sync => flushDirtySegments()
+        case FlushPolicy.Periodic =>
+          scheduleFlush = rolloverFlushRequested || unflushedBytes >= maxUnflushedBytes
+      if commitImmediately && committedOffset != nextOffset then
+        committedOffset = nextOffset
+        checkpointDurableWatermark()
+      AppendResult(firstOffset, nextOffset - 1)
+    }
+    if scheduleFlush then requestFlush()
+    result
+
+  private def writableSegment(batchSize: Int, batchBaseOffset: Long): LogSegment =
+    segments.lastOption match
+      case Some(segment) if segment.size == 0 || segment.size + batchSize <= maxSegmentBytes => segment
+      case _ =>
+        rolloverFlushRequested = true
+        val segment = openSegment(batchBaseOffset)
+        segments += segment
+        segment
+
+  private def openSegment(baseOffset: Long): LogSegment =
+    LogSegment(baseOffset, directory.resolve(f"$baseOffset%020d.log"))
+
+  private def markDirty(segment: LogSegment, bytes: Int): Unit =
+    if segment.unflushedBytes == 0L then segment.dirtySinceNanos = System.nanoTime()
+    segment.unflushedBytes = Math.addExact(segment.unflushedBytes, bytes.toLong)
+    unflushedBytes = Math.addExact(unflushedBytes, bytes.toLong)
+
+  private def ensureDiskCapacity(incomingBytes: Int): Unit =
+    if currentLifecycleConfig.minimumFreeBytes > 0L then
+      val required = Math.addExact(currentLifecycleConfig.minimumFreeBytes, incomingBytes.toLong)
+      val available = usableSpace.fold(Files.getFileStore(directory).getUsableSpace)(value => value())
+      if available < required then
+        rejectedAppends = Math.addExact(rejectedAppends, 1L)
+        throw StoragePressureException(s"disk admission rejected $incomingBytes bytes; available=$available, required=$required")
+
+  private def flushDirtySegments(): Unit =
+    segments.foreach(flushSegment)
+    durableOffset = nextOffset
+    checkpointDurableWatermark()
+
+  private def flushSegment(segment: LogSegment): Unit =
+    if segment.unflushedBytes > 0L then
+      val started = System.nanoTime()
+      segment.channel.force(false)
+      val elapsed = System.nanoTime() - started
+      val bytes = segment.unflushedBytes
+      segment.unflushedBytes = 0L
+      segment.dirtySinceNanos = 0L
+      unflushedBytes -= bytes
+      forceCount += 1L
+      forcedBytes += bytes
+      forceNanos += elapsed
+
+  private def checkpointDurableWatermark(): Unit =
+    highWatermarkCheckpoint.persist(math.min(committedOffset, durableOffset))
+
+  private def writeFully(channel: FileChannel, buffer: ByteBuffer, start: Long): Unit =
+    var position = start
+    while buffer.hasRemaining do
+      val written = channel.write(buffer, position)
+      if written <= 0 then throw ProtocolException("file channel made no append progress")
+      position += written
+
+  private def indexProducerBatch(metadata: RecordBatchMetadata): Unit =
+    if metadata.producerId >= 0L then
+      val history = recentProducerBatches.getOrElseUpdate(metadata.producerId, ArrayDeque.empty)
+      history.find(_.baseOffset == metadata.baseOffset) match
+        case Some(existing) if existing != metadata =>
+          throw ProtocolException(s"producer-state checkpoint conflicts at offset ${metadata.baseOffset}")
+        case Some(_) => ()
+        case None =>
+          val retained = (history.toVector :+ metadata).sortBy(_.baseOffset).takeRight(producerHistoryLimit)
+          history.clear()
+          history.appendAll(retained)
 
   /** Returns bounded immutable batch identities used to find a replica's common prefix. */
   def recoverySummary(startOffset: Long, endOffsetExclusive: Long, maxEntries: Int): Vector[BatchFingerprint] =
@@ -157,6 +248,34 @@ final class PartitionLog(
       .reduceOption((_, right) => right)
       .map(batchFingerprint)
   }
+
+  private def batchFingerprint(entry: BatchIndex): BatchFingerprint =
+    ensureFingerprint(entry)
+    val (high, low) = entry.prefixDigest.getOrElse(throw ProtocolException("missing recovery fingerprint"))
+    BatchFingerprint(entry.baseOffset, entry.lastOffset, entry.size, high, low)
+
+  private def ensureFingerprint(target: BatchIndex): Unit =
+    var previousHigh = 0L
+    var previousLow = 0L
+    val iterator = segments.iterator.flatMap { segment => segment.index.iterator.map(segment -> _) }
+    var found = false
+    while iterator.hasNext && !found do
+      val (segment, entry) = iterator.next()
+      entry.prefixDigest match
+        case Some((high, low)) =>
+          previousHigh = high
+          previousLow = low
+        case None =>
+          val bytes = new Array[Byte](entry.size)
+          readFully(segment.channel, ByteBuffer.wrap(bytes), entry.position)
+          val digest = MessageDigest.getInstance("SHA-256")
+          digest.update(ByteBuffer.allocate(16).putLong(previousHigh).putLong(previousLow).array())
+          val values = ByteBuffer.wrap(digest.digest(bytes))
+          previousHigh = values.getLong()
+          previousLow = values.getLong()
+          entry.prefixDigest = Some((previousHigh, previousLow))
+      found = entry eq target
+    if !found then throw ProtocolException(s"missing batch ${target.baseOffset} for recovery fingerprint")
 
   def recoveryFingerprint(baseOffset: Long): Option[BatchFingerprint] = synchronized {
     segments.iterator
@@ -237,6 +356,19 @@ final class PartitionLog(
     ()
   }
 
+  private def rebuildAuxiliaryIndexes(segment: LogSegment): Unit =
+    segment.timestampIndex.clear()
+    segment.transactionIndex.clear()
+    segment.index.foreach { entry =>
+      segment.timestampIndex.append(entry.metadata)
+      segment.transactionIndex.append(entry.metadata)
+    }
+
+  private def rebuildProducerHistory(): Unit =
+    recentProducerBatches.clear()
+    checkpointedProducerBatches.foreach(indexProducerBatch)
+    segments.iterator.flatMap(_.index.iterator).foreach(entry => indexProducerBatch(entry.metadata))
+
   def commitThrough(offsetExclusive: Long): Unit = synchronized {
     if offsetExclusive < committedOffset || offsetExclusive > nextOffset then
       throw ProtocolException(
@@ -247,75 +379,17 @@ final class PartitionLog(
       checkpointDurableWatermark()
   }
 
-  private def appendInternal(recordSet: Array[Byte], commitImmediately: Boolean): AppendResult =
-    var scheduleFlush = false
-    val result = synchronized {
-      ensureDiskCapacity(recordSet.length)
-      val prepared = RecordBatch.prepare(recordSet, nextOffset)
-      if prepared.isEmpty then throw ProtocolException("produce request contained an empty record set")
-      val firstOffset = prepared.head.baseOffset
-      prepared.foreach { batch =>
-        val segment = writableSegment(batch.bytes.length, batch.baseOffset)
-        val position = segment.channel.size()
-        writeFully(segment.channel, ByteBuffer.wrap(batch.bytes), position)
-        val metadata = RecordBatch.metadata(batch.bytes)
-        segment.index += BatchIndex(metadata, position, batch.bytes.length)
-        segment.timestampIndex.append(metadata)
-        segment.transactionIndex.append(metadata)
-        indexProducerBatch(metadata)
-        markDirty(segment, batch.bytes.length)
-        nextOffset = Math.addExact(batch.lastOffset, 1L)
-      }
-      flushPolicy match
-        case FlushPolicy.Sync => flushDirtySegments()
-        case FlushPolicy.Periodic =>
-          scheduleFlush = rolloverFlushRequested || unflushedBytes >= maxUnflushedBytes
-      if commitImmediately && committedOffset != nextOffset then
-        committedOffset = nextOffset
-        checkpointDurableWatermark()
-      AppendResult(firstOffset, nextOffset - 1)
-    }
-    if scheduleFlush then requestFlush()
-    result
-
-  private[storage] def flushIfNeeded(nowNanos: Long = System.nanoTime()): Boolean = synchronized {
-    val ageExceeded = segments.exists { segment =>
-      segment.dirtySinceNanos != 0L && nowNanos - segment.dirtySinceNanos >= flushIntervalNanos
-    }
-    if flushPolicy == FlushPolicy.Periodic && !flushInProgress && unflushedBytes > 0L &&
-        (rolloverFlushRequested || unflushedBytes >= maxUnflushedBytes || ageExceeded)
-    then (beginBackgroundFlush(), nextOffset)
-    else (Vector.empty, durableOffset)
-  } match
-    case (targets, durableThrough) if targets.nonEmpty =>
-      forceInBackground(targets, durableThrough)
-      true
-    case _ => false
-
-  private[storage] def flushStatistics: FlushStatistics = synchronized {
-    FlushStatistics(forceCount, forcedBytes, forceNanos, unflushedBytes + inFlightFlushBytes)
-  }
-
-  private[storage] def flushForSnapshot(): Long = synchronized {
-    awaitBackgroundFlush()
-    flushDirtySegments()
-    persistProducerHistory()
-    committedOffset
-  }
-
-  private[storage] def lifecycleStatistics: LifecycleStatistics = synchronized {
-    LifecycleStatistics(lifecycleRuns, retiredSegments, reclaimedBytes, compactedBatches, rejectedAppends)
-  }
-
   def fetch(offset: Long, maxBytes: Int): FetchResult =
     fetch(offset, maxBytes, highWatermark, _ => true)
 
+  def highWatermark: Long = synchronized(committedOffset)
+
   def fetch(
-      offset: Long,
-      maxBytes: Int,
-      lastStableOffset: Long,
-      include: RecordBatchMetadata => Boolean
-  ): FetchResult = synchronized {
+             offset: Long,
+             maxBytes: Int,
+             lastStableOffset: Long,
+             include: RecordBatchMetadata => Boolean
+           ): FetchResult = synchronized {
     val visibleEnd = math.min(committedOffset, lastStableOffset)
     val output = ByteArrayOutputStream(math.min(math.max(maxBytes, 0), 1024 * 1024))
     var included = false
@@ -368,18 +442,119 @@ final class PartitionLog(
     segments.iterator.flatMap(_.transactionIndex.overlapping(firstOffset, lastOffsetExclusive)).toVector
   }
 
+  override def close(): Unit = synchronized {
+    awaitBackgroundFlush()
+    flushDirtySegments()
+    highWatermarkCheckpoint.persist(committedOffset)
+    persistProducerHistory()
+    segments.foreach(_.close())
+    highWatermarkCheckpoint.close()
+  }
+
+  private def awaitBackgroundFlush(): Unit =
+    while flushInProgress do wait()
+
+  private def persistProducerHistory(): Unit =
+    checkpointedProducerBatches = producerStateCheckpoint.persist(
+      recentProducerBatches.valuesIterator.flatMap(_.iterator).toVector
+    )
+
+  private[storage] def updateLifecycleConfig(config: StorageLifecycleConfig): Unit = synchronized {
+    currentLifecycleConfig = config
+  }
+
+  private[storage] def flushIfNeeded(nowNanos: Long = System.nanoTime()): Boolean = synchronized {
+    val ageExceeded = segments.exists { segment =>
+      segment.dirtySinceNanos != 0L && nowNanos - segment.dirtySinceNanos >= flushIntervalNanos
+    }
+    if flushPolicy == FlushPolicy.Periodic && !flushInProgress && unflushedBytes > 0L &&
+      (rolloverFlushRequested || unflushedBytes >= maxUnflushedBytes || ageExceeded)
+    then (beginBackgroundFlush(), nextOffset)
+    else (Vector.empty, durableOffset)
+  } match
+    case (targets, durableThrough) if targets.nonEmpty =>
+      forceInBackground(targets, durableThrough)
+      true
+    case _ => false
+
+  private def beginBackgroundFlush(): Vector[FlushTarget] =
+    flushInProgress = true
+    rolloverFlushRequested = false
+    val targets = segments.iterator
+      .filter(_.unflushedBytes > 0L)
+      .map(segment => FlushTarget(segment, segment.unflushedBytes, segment.dirtySinceNanos))
+      .toVector
+    targets.foreach { target =>
+      target.segment.unflushedBytes = 0L
+      target.segment.dirtySinceNanos = 0L
+      unflushedBytes -= target.bytes
+      inFlightFlushBytes += target.bytes
+    }
+    targets
+
+  private def forceInBackground(targets: Vector[FlushTarget], durableThrough: Long): Unit =
+    var index = 0
+    try
+      while index < targets.length do
+        val target = targets(index)
+        val started = System.nanoTime()
+        target.segment.channel.force(false)
+        val elapsed = System.nanoTime() - started
+        synchronized {
+          inFlightFlushBytes -= target.bytes
+          forceCount += 1L
+          forcedBytes += target.bytes
+          forceNanos += elapsed
+        }
+        index += 1
+      synchronized {
+        durableOffset = math.max(durableOffset, durableThrough)
+        checkpointDurableWatermark()
+      }
+    catch
+      case error: Throwable =>
+        synchronized {
+          targets.drop(index).foreach { target =>
+            inFlightFlushBytes -= target.bytes
+            val segment = target.segment
+            if segment.unflushedBytes == 0L then segment.dirtySinceNanos = target.dirtySinceNanos
+            else segment.dirtySinceNanos = math.min(segment.dirtySinceNanos, target.dirtySinceNanos)
+            segment.unflushedBytes += target.bytes
+            unflushedBytes += target.bytes
+          }
+        }
+        throw error
+    finally
+      val reschedule = synchronized {
+        flushInProgress = false
+        notifyAll()
+        rolloverFlushRequested || unflushedBytes >= maxUnflushedBytes
+      }
+      if reschedule then requestFlush()
+
+  private[storage] def flushStatistics: FlushStatistics = synchronized {
+    FlushStatistics(forceCount, forcedBytes, forceNanos, unflushedBytes + inFlightFlushBytes)
+  }
+
+  private[storage] def flushForSnapshot(): Long = synchronized {
+    awaitBackgroundFlush()
+    flushDirtySegments()
+    persistProducerHistory()
+    committedOffset
+  }
+
   private[cascade] def runLifecycle(
-      nowMillis: Long = System.currentTimeMillis(),
-      retentionFloor: Long = Long.MaxValue
-  ): LifecycleStatistics = synchronized {
+                                     nowMillis: Long = System.currentTimeMillis(),
+                                     retentionFloor: Long = Long.MaxValue
+                                   ): LifecycleStatistics = synchronized {
     val plan = planLifecycle(nowMillis, retentionFloor)
     applyLifecyclePlan(plan)
   }
 
   private[cascade] def planLifecycle(
-      nowMillis: Long = System.currentTimeMillis(),
-      retentionFloor: Long = Long.MaxValue
-  ): PartitionCleanupPlan = synchronized {
+                                      nowMillis: Long = System.currentTimeMillis(),
+                                      retentionFloor: Long = Long.MaxValue
+                                    ): PartitionCleanupPlan = synchronized {
     val lifecycleConfig = currentLifecycleConfig
     val cleanupBoundary = math.min(committedOffset, math.max(logStartOffset, retentionFloor))
     val closed = segments.dropRight(1).toVector
@@ -439,24 +614,6 @@ final class PartitionLog(
     cleanupState = cleanupCheckpoint.persist(cleanupState.commit(decision))
   }
 
-  private[cascade] def applyCommittedCleanup(): LifecycleStatistics = synchronized {
-    cleanupState.committed match
-      case Some(decision) if !cleanupState.applied.contains(decision) =>
-        validateCleanupPlan(decision.plan)
-        val statistics = applyLifecyclePlan(decision.plan)
-        cleanupState = cleanupCheckpoint.persist(cleanupState.markApplied(decision))
-        statistics
-      case _ => lifecycleStatistics
-  }
-
-  private[cascade] def cleanupProgress: (Option[PartitionCleanupDecision], Option[PartitionCleanupDecision]) = synchronized {
-    cleanupState.committed -> cleanupState.applied
-  }
-
-  private[cascade] def recordLifecycleCheck(): Unit = synchronized {
-    lifecycleRuns = Math.addExact(lifecycleRuns, 1L)
-  }
-
   private def validateCleanupPlan(plan: PartitionCleanupPlan): Unit =
     val start = logStartOffset
     if plan.deleteBeforeOffset > committedOffset || plan.compactBeforeOffset > committedOffset then
@@ -470,6 +627,24 @@ final class PartitionLog(
       throw ProtocolException(s"cleanup delete offset ${plan.deleteBeforeOffset} is not a closed-segment boundary")
     if plan.compactBeforeOffset > start && !boundaries.contains(plan.compactBeforeOffset) then
       throw ProtocolException(s"cleanup compaction offset ${plan.compactBeforeOffset} is not a closed-segment boundary")
+
+  def logStartOffset: Long = synchronized {
+    segments.iterator.flatMap(_.index.headOption).map(_.baseOffset).nextOption().getOrElse(nextOffset)
+  }
+
+  private[cascade] def applyCommittedCleanup(): LifecycleStatistics = synchronized {
+    cleanupState.committed match
+      case Some(decision) if !cleanupState.applied.contains(decision) =>
+        validateCleanupPlan(decision.plan)
+        val statistics = applyLifecyclePlan(decision.plan)
+        cleanupState = cleanupCheckpoint.persist(cleanupState.markApplied(decision))
+        statistics
+      case _ => lifecycleStatistics
+  }
+
+  private[storage] def lifecycleStatistics: LifecycleStatistics = synchronized {
+    LifecycleStatistics(lifecycleRuns, retiredSegments, reclaimedBytes, compactedBatches, rejectedAppends)
+  }
 
   private def applyLifecyclePlan(plan: PartitionCleanupPlan): LifecycleStatistics =
     val lifecycleConfig = currentLifecycleConfig
@@ -486,155 +661,6 @@ final class PartitionLog(
       expired.foreach(retireSegment)
       if expired.nonEmpty then rebuildProducerHistory()
     lifecycleStatistics
-
-  override def close(): Unit = synchronized {
-    awaitBackgroundFlush()
-    flushDirtySegments()
-    highWatermarkCheckpoint.persist(committedOffset)
-    persistProducerHistory()
-    segments.foreach(_.close())
-    highWatermarkCheckpoint.close()
-  }
-
-  private def writableSegment(batchSize: Int, batchBaseOffset: Long): LogSegment =
-    segments.lastOption match
-      case Some(segment) if segment.size == 0 || segment.size + batchSize <= maxSegmentBytes => segment
-      case _ =>
-        rolloverFlushRequested = true
-        val segment = openSegment(batchBaseOffset)
-        segments += segment
-        segment
-
-  private def loadSegments(): Unit =
-    AtomicFileLifecycle.recoverReplacements(directory)
-    AtomicFileLifecycle.recoverDeleted(directory)
-    val paths = Files.list(directory)
-    try
-      val segmentPaths = paths.iterator().asScala
-        .filter(path => path.getFileName.toString.matches("[0-9]{20}\\.log"))
-        .toVector
-        .sortBy(_.getFileName.toString)
-      var index = 0
-      var recoveredTail = false
-      while index < segmentPaths.length && !recoveredTail do
-        val path = segmentPaths(index)
-        val base = path.getFileName.toString.stripSuffix(".log").toLong
-        val segment = LogSegment(base, path)
-        recoveredTail = scan(segment, repairCorruptTail = index == segmentPaths.length - 1)
-        segments += segment
-        if recoveredTail then segmentPaths.drop(index + 1).foreach(Files.delete)
-        index += 1
-    finally paths.close()
-    if segments.isEmpty then segments += openSegment(0L)
-
-  private def openSegment(baseOffset: Long): LogSegment =
-    LogSegment(baseOffset, directory.resolve(f"$baseOffset%020d.log"))
-
-  private def scan(segment: LogSegment, repairCorruptTail: Boolean): Boolean =
-    var position = 0L
-    val fileSize = segment.channel.size()
-    var scanning = true
-    while position < fileSize && scanning do
-      if fileSize - position < 12 then
-        scanning = false
-      else
-        val prefix = new Array[Byte](12)
-        readFully(segment.channel, ByteBuffer.wrap(prefix), position)
-        val totalSize = RecordBatch.totalSize(prefix)
-        if totalSize < 61 then throw ProtocolException(s"corrupt record batch in ${segment.path} at $position")
-        else if position + totalSize > fileSize then
-          scanning = false
-        else
-          val batch = new Array[Byte](totalSize)
-          readFully(segment.channel, ByteBuffer.wrap(batch), position)
-          try
-            val metadata = RecordBatch.metadata(batch)
-            segment.index += BatchIndex(metadata, position, totalSize)
-            segment.timestampIndex.append(metadata)
-            segment.transactionIndex.append(metadata)
-            indexProducerBatch(metadata)
-            position += totalSize
-          catch
-            case _: CorruptRecordException if repairCorruptTail && position + totalSize == fileSize =>
-              scanning = false
-            case error: CorruptRecordException =>
-              throw CorruptRecordException(s"corrupt persisted record batch in ${segment.path} at $position: ${error.getMessage}")
-    if position < fileSize then
-      segment.channel.truncate(position)
-      segment.channel.force(true)
-      true
-    else false
-
-  private def markDirty(segment: LogSegment, bytes: Int): Unit =
-    if segment.unflushedBytes == 0L then segment.dirtySinceNanos = System.nanoTime()
-    segment.unflushedBytes = Math.addExact(segment.unflushedBytes, bytes.toLong)
-    unflushedBytes = Math.addExact(unflushedBytes, bytes.toLong)
-
-  private def ensureDiskCapacity(incomingBytes: Int): Unit =
-    if currentLifecycleConfig.minimumFreeBytes > 0L then
-      val required = Math.addExact(currentLifecycleConfig.minimumFreeBytes, incomingBytes.toLong)
-      val available = usableSpace.fold(Files.getFileStore(directory).getUsableSpace)(value => value())
-      if available < required then
-        rejectedAppends = Math.addExact(rejectedAppends, 1L)
-        throw StoragePressureException(s"disk admission rejected $incomingBytes bytes; available=$available, required=$required")
-
-  private def batchFingerprint(entry: BatchIndex): BatchFingerprint =
-    ensureFingerprint(entry)
-    val (high, low) = entry.prefixDigest.getOrElse(throw ProtocolException("missing recovery fingerprint"))
-    BatchFingerprint(entry.baseOffset, entry.lastOffset, entry.size, high, low)
-
-  private def ensureFingerprint(target: BatchIndex): Unit =
-    var previousHigh = 0L
-    var previousLow = 0L
-    val iterator = segments.iterator.flatMap { segment => segment.index.iterator.map(segment -> _) }
-    var found = false
-    while iterator.hasNext && !found do
-      val (segment, entry) = iterator.next()
-      entry.prefixDigest match
-        case Some((high, low)) =>
-          previousHigh = high
-          previousLow = low
-        case None =>
-          val bytes = new Array[Byte](entry.size)
-          readFully(segment.channel, ByteBuffer.wrap(bytes), entry.position)
-          val digest = MessageDigest.getInstance("SHA-256")
-          digest.update(ByteBuffer.allocate(16).putLong(previousHigh).putLong(previousLow).array())
-          val values = ByteBuffer.wrap(digest.digest(bytes))
-          previousHigh = values.getLong()
-          previousLow = values.getLong()
-          entry.prefixDigest = Some((previousHigh, previousLow))
-      found = entry eq target
-    if !found then throw ProtocolException(s"missing batch ${target.baseOffset} for recovery fingerprint")
-
-  private def indexProducerBatch(metadata: RecordBatchMetadata): Unit =
-    if metadata.producerId >= 0L then
-      val history = recentProducerBatches.getOrElseUpdate(metadata.producerId, ArrayDeque.empty)
-      history.find(_.baseOffset == metadata.baseOffset) match
-        case Some(existing) if existing != metadata =>
-          throw ProtocolException(s"producer-state checkpoint conflicts at offset ${metadata.baseOffset}")
-        case Some(_) => ()
-        case None =>
-          val retained = (history.toVector :+ metadata).sortBy(_.baseOffset).takeRight(producerHistoryLimit)
-          history.clear()
-          history.appendAll(retained)
-
-  private def rebuildAuxiliaryIndexes(segment: LogSegment): Unit =
-    segment.timestampIndex.clear()
-    segment.transactionIndex.clear()
-    segment.index.foreach { entry =>
-      segment.timestampIndex.append(entry.metadata)
-      segment.transactionIndex.append(entry.metadata)
-    }
-
-  private def rebuildProducerHistory(): Unit =
-    recentProducerBatches.clear()
-    checkpointedProducerBatches.foreach(indexProducerBatch)
-    segments.iterator.flatMap(_.index.iterator).foreach(entry => indexProducerBatch(entry.metadata))
-
-  private def persistProducerHistory(): Unit =
-    checkpointedProducerBatches = producerStateCheckpoint.persist(
-      recentProducerBatches.valuesIterator.flatMap(_.iterator).toVector
-    )
 
   private def retireSegment(segment: LogSegment): Unit =
     val bytes = segment.size
@@ -723,91 +749,70 @@ final class PartitionLog(
     readFully(owner.channel, ByteBuffer.wrap(bytes), entry.position)
     bytes
 
-  private def beginBackgroundFlush(): Vector[FlushTarget] =
-    flushInProgress = true
-    rolloverFlushRequested = false
-    val targets = segments.iterator
-      .filter(_.unflushedBytes > 0L)
-      .map(segment => FlushTarget(segment, segment.unflushedBytes, segment.dirtySinceNanos))
-      .toVector
-    targets.foreach { target =>
-      target.segment.unflushedBytes = 0L
-      target.segment.dirtySinceNanos = 0L
-      unflushedBytes -= target.bytes
-      inFlightFlushBytes += target.bytes
-    }
-    targets
+  private[cascade] def cleanupProgress: (Option[PartitionCleanupDecision], Option[PartitionCleanupDecision]) = synchronized {
+    cleanupState.committed -> cleanupState.applied
+  }
 
-  private def forceInBackground(targets: Vector[FlushTarget], durableThrough: Long): Unit =
-    var index = 0
+  private[cascade] def recordLifecycleCheck(): Unit = synchronized {
+    lifecycleRuns = Math.addExact(lifecycleRuns, 1L)
+  }
+
+  private def loadSegments(): Unit =
+    AtomicFileLifecycle.recoverReplacements(directory)
+    AtomicFileLifecycle.recoverDeleted(directory)
+    val paths = Files.list(directory)
     try
-      while index < targets.length do
-        val target = targets(index)
-        val started = System.nanoTime()
-        target.segment.channel.force(false)
-        val elapsed = System.nanoTime() - started
-        synchronized {
-          inFlightFlushBytes -= target.bytes
-          forceCount += 1L
-          forcedBytes += target.bytes
-          forceNanos += elapsed
-        }
+      val segmentPaths = paths.iterator().asScala
+        .filter(path => path.getFileName.toString.matches("[0-9]{20}\\.log"))
+        .toVector
+        .sortBy(_.getFileName.toString)
+      var index = 0
+      var recoveredTail = false
+      while index < segmentPaths.length && !recoveredTail do
+        val path = segmentPaths(index)
+        val base = path.getFileName.toString.stripSuffix(".log").toLong
+        val segment = LogSegment(base, path)
+        recoveredTail = scan(segment, repairCorruptTail = index == segmentPaths.length - 1)
+        segments += segment
+        if recoveredTail then segmentPaths.drop(index + 1).foreach(Files.delete)
         index += 1
-      synchronized {
-        durableOffset = math.max(durableOffset, durableThrough)
-        checkpointDurableWatermark()
-      }
-    catch
-      case error: Throwable =>
-        synchronized {
-          targets.drop(index).foreach { target =>
-            inFlightFlushBytes -= target.bytes
-            val segment = target.segment
-            if segment.unflushedBytes == 0L then segment.dirtySinceNanos = target.dirtySinceNanos
-            else segment.dirtySinceNanos = math.min(segment.dirtySinceNanos, target.dirtySinceNanos)
-            segment.unflushedBytes += target.bytes
-            unflushedBytes += target.bytes
-          }
-        }
-        throw error
-    finally
-      val reschedule = synchronized {
-        flushInProgress = false
-        notifyAll()
-        rolloverFlushRequested || unflushedBytes >= maxUnflushedBytes
-      }
-      if reschedule then requestFlush()
+    finally paths.close()
+    if segments.isEmpty then segments += openSegment(0L)
 
-  private def awaitBackgroundFlush(): Unit =
-    while flushInProgress do wait()
-
-  private def flushDirtySegments(): Unit =
-    segments.foreach(flushSegment)
-    durableOffset = nextOffset
-    checkpointDurableWatermark()
-
-  private def checkpointDurableWatermark(): Unit =
-    highWatermarkCheckpoint.persist(math.min(committedOffset, durableOffset))
-
-  private def flushSegment(segment: LogSegment): Unit =
-    if segment.unflushedBytes > 0L then
-      val started = System.nanoTime()
-      segment.channel.force(false)
-      val elapsed = System.nanoTime() - started
-      val bytes = segment.unflushedBytes
-      segment.unflushedBytes = 0L
-      segment.dirtySinceNanos = 0L
-      unflushedBytes -= bytes
-      forceCount += 1L
-      forcedBytes += bytes
-      forceNanos += elapsed
-
-  private def writeFully(channel: FileChannel, buffer: ByteBuffer, start: Long): Unit =
-    var position = start
-    while buffer.hasRemaining do
-      val written = channel.write(buffer, position)
-      if written <= 0 then throw ProtocolException("file channel made no append progress")
-      position += written
+  private def scan(segment: LogSegment, repairCorruptTail: Boolean): Boolean =
+    var position = 0L
+    val fileSize = segment.channel.size()
+    var scanning = true
+    while position < fileSize && scanning do
+      if fileSize - position < 12 then
+        scanning = false
+      else
+        val prefix = new Array[Byte](12)
+        readFully(segment.channel, ByteBuffer.wrap(prefix), position)
+        val totalSize = RecordBatch.totalSize(prefix)
+        if totalSize < 61 then throw ProtocolException(s"corrupt record batch in ${segment.path} at $position")
+        else if position + totalSize > fileSize then
+          scanning = false
+        else
+          val batch = new Array[Byte](totalSize)
+          readFully(segment.channel, ByteBuffer.wrap(batch), position)
+          try
+            val metadata = RecordBatch.metadata(batch)
+            segment.index += BatchIndex(metadata, position, totalSize)
+            segment.timestampIndex.append(metadata)
+            segment.transactionIndex.append(metadata)
+            indexProducerBatch(metadata)
+            position += totalSize
+          catch
+            case _: CorruptRecordException if repairCorruptTail && position + totalSize == fileSize =>
+              scanning = false
+            case error: CorruptRecordException =>
+              throw CorruptRecordException(s"corrupt persisted record batch in ${segment.path} at $position: ${error.getMessage}")
+    if position < fileSize then
+      segment.channel.truncate(position)
+      segment.channel.force(true)
+      true
+    else false
 
   private def readFully(channel: FileChannel, buffer: ByteBuffer, start: Long): Unit =
     var position = start

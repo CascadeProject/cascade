@@ -14,12 +14,12 @@ object CoordinatorTransactionStatus:
     values.find(_.id == id).getOrElse(throw IllegalArgumentException(s"unknown coordinator transaction status: $id"))
 
 final case class CoordinatorRecoveryCandidate(
-    transactionId: CoordinatorTransactionId,
-    status: CoordinatorTransactionStatus,
-    delta: CoordinatorDelta,
-    certificate: Option[CoordinatorDecisionCertificate],
-    observedAtMillis: Long
-):
+                                               transactionId: CoordinatorTransactionId,
+                                               status: CoordinatorTransactionStatus,
+                                               delta: CoordinatorDelta,
+                                               certificate: Option[CoordinatorDecisionCertificate],
+                                               observedAtMillis: Long
+                                             ):
   require(status != CoordinatorTransactionStatus.Unknown, "a recovery candidate must be durable")
   require(delta.updates.nonEmpty, "a recovery candidate must touch a shard")
   require(

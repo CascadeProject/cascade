@@ -1,12 +1,12 @@
 package cascade.security
 
 final class ConnectionSession(
-    val remoteAddress: String,
-    val secure: Boolean,
-    authenticationRequired: Boolean,
-    val transportPrincipal: Option[String] = None,
-    nowMillis: () => Long = () => System.currentTimeMillis()
-):
+                               val remoteAddress: String,
+                               val secure: Boolean,
+                               authenticationRequired: Boolean,
+                               val transportPrincipal: Option[String] = None,
+                               nowMillis: () => Long = () => System.currentTimeMillis()
+                             ):
   @volatile private var currentPrincipal = transportPrincipal.getOrElse("ANONYMOUS")
   @volatile private var currentAuthorizationPrincipals = transportPrincipal.toSet
   @volatile private var authenticatedState = !authenticationRequired
@@ -23,6 +23,21 @@ final class ConnectionSession(
   def authenticated: Boolean =
     expireAuthenticationIfNecessary()
     authenticatedState
+
+  private def expireAuthenticationIfNecessary(): Unit =
+    if authenticatedState && authenticationExpiresAtMillis != Long.MaxValue &&
+      nowMillis() >= authenticationExpiresAtMillis
+    then synchronized {
+      if authenticatedState && authenticationExpiresAtMillis != Long.MaxValue &&
+        nowMillis() >= authenticationExpiresAtMillis
+      then
+        currentPrincipal = transportPrincipal.getOrElse("ANONYMOUS")
+        currentAuthorizationPrincipals = transportPrincipal.toSet
+        authenticatedState = false
+        authenticationExpiresAtMillis = Long.MaxValue
+        mechanismState = None
+        scramState = None
+    }
 
   def mechanism: Option[String] = mechanismState
 
@@ -52,10 +67,10 @@ final class ConnectionSession(
   def evaluateScram(token: Array[Byte]): Option[ScramStep] = synchronized(scramState.map(_.evaluate(token)))
 
   def authenticate(
-      principal: String,
-      expiresAtEpochMillis: Long = Long.MaxValue,
-      roles: Set[String] = Set.empty
-  ): Unit = synchronized {
+                    principal: String,
+                    expiresAtEpochMillis: Long = Long.MaxValue,
+                    roles: Set[String] = Set.empty
+                  ): Unit = synchronized {
     require(principal.nonEmpty, "authenticated principal cannot be empty")
     require(expiresAtEpochMillis > nowMillis(), "authentication expiry must be in the future")
     require(roles.forall(role => role.nonEmpty && !role.exists(character => character.isWhitespace || character.isControl)), "authorization role is invalid")
@@ -77,21 +92,6 @@ final class ConnectionSession(
   }
 
   def terminateAfterResponse(): Unit = terminateState = true
-
-  private def expireAuthenticationIfNecessary(): Unit =
-    if authenticatedState && authenticationExpiresAtMillis != Long.MaxValue &&
-        nowMillis() >= authenticationExpiresAtMillis
-    then synchronized {
-      if authenticatedState && authenticationExpiresAtMillis != Long.MaxValue &&
-          nowMillis() >= authenticationExpiresAtMillis
-      then
-        currentPrincipal = transportPrincipal.getOrElse("ANONYMOUS")
-        currentAuthorizationPrincipals = transportPrincipal.toSet
-        authenticatedState = false
-        authenticationExpiresAtMillis = Long.MaxValue
-        mechanismState = None
-        scramState = None
-    }
 
 object ConnectionSession:
   val LocalAnonymous: ConnectionSession = ConnectionSession("local", secure = false, authenticationRequired = false)

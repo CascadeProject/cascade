@@ -3,16 +3,16 @@ package cascade.security
 import java.nio.charset.StandardCharsets
 import java.security.{MessageDigest, SecureRandom}
 import java.util.Arrays
-import javax.crypto.{Mac, SecretKeyFactory}
 import javax.crypto.spec.{PBEKeySpec, SecretKeySpec}
+import javax.crypto.{Mac, SecretKeyFactory}
 
-final class ScramCredential private (
-    val mechanism: SaslMechanism,
-    val iterations: Int,
-    saltBytes: Array[Byte],
-    storedKeyBytes: Array[Byte],
-    serverKeyBytes: Array[Byte]
-):
+final class ScramCredential private(
+                                     val mechanism: SaslMechanism,
+                                     val iterations: Int,
+                                     saltBytes: Array[Byte],
+                                     storedKeyBytes: Array[Byte],
+                                     serverKeyBytes: Array[Byte]
+                                   ):
   require(mechanism.scram, "SCRAM credentials require a SCRAM mechanism")
   require(
     iterations >= ScramCredential.MinimumIterations && iterations <= ScramCredential.MaximumIterations,
@@ -27,10 +27,6 @@ final class ScramCredential private (
   private val serverKeyValue = serverKeyBytes.clone()
 
   def salt: Array[Byte] = saltValue.clone()
-
-  private[security] def storedKey: Array[Byte] = storedKeyValue.clone()
-
-  private[security] def serverKey: Array[Byte] = serverKeyValue.clone()
 
   def authenticate(authMessage: String, clientProof: Array[Byte]): Option[Array[Byte]] =
     if clientProof.length != storedKeyValue.length then None
@@ -53,6 +49,10 @@ final class ScramCredential private (
         Arrays.fill(recoveredClientKey, 0.toByte)
         Arrays.fill(recoveredStoredKey, 0.toByte)
 
+  private[security] def storedKey: Array[Byte] = storedKeyValue.clone()
+
+  private[security] def serverKey: Array[Byte] = serverKeyValue.clone()
+
 object ScramCredential:
   val MinimumIterations = 4096
   val RecommendedIterations = 16384
@@ -62,20 +62,20 @@ object ScramCredential:
   private val random = SecureRandom()
 
   def create(
-      mechanism: SaslMechanism,
-      password: Array[Char],
-      iterations: Int = RecommendedIterations
-  ): ScramCredential =
+              mechanism: SaslMechanism,
+              password: Array[Char],
+              iterations: Int = RecommendedIterations
+            ): ScramCredential =
     val salt = new Array[Byte](GeneratedSaltBytes)
     random.nextBytes(salt)
     fromPassword(mechanism, password, iterations, salt)
 
   private[security] def fromPassword(
-      mechanism: SaslMechanism,
-      password: Array[Char],
-      iterations: Int,
-      salt: Array[Byte]
-  ): ScramCredential =
+                                      mechanism: SaslMechanism,
+                                      password: Array[Char],
+                                      iterations: Int,
+                                      salt: Array[Byte]
+                                    ): ScramCredential =
     require(mechanism.scram, "SCRAM credentials require a SCRAM mechanism")
     require(iterations >= MinimumIterations && iterations <= MaximumIterations, "SCRAM iteration count is outside policy")
     require(salt.length >= MinimumSaltBytes, "SCRAM salt is too short")
@@ -93,38 +93,38 @@ object ScramCredential:
       Arrays.fill(storedKey, 0.toByte)
       Arrays.fill(serverKey, 0.toByte)
 
-  private[security] def fromKeys(
-      mechanism: SaslMechanism,
-      iterations: Int,
-      salt: Array[Byte],
-      storedKey: Array[Byte],
-      serverKey: Array[Byte]
-  ): ScramCredential = new ScramCredential(mechanism, iterations, salt, storedKey, serverKey)
-
   private[security] def hmac(mechanism: SaslMechanism, key: Array[Byte], value: Array[Byte]): Array[Byte] =
     val mac = Mac.getInstance(hmacAlgorithm(mechanism))
     mac.init(SecretKeySpec(key, hmacAlgorithm(mechanism)))
     mac.doFinal(value)
 
+  private def hmacAlgorithm(mechanism: SaslMechanism): String = mechanism match
+    case SaslMechanism.ScramSha256 => "HmacSHA256"
+    case SaslMechanism.ScramSha512 => "HmacSHA512"
+    case mechanism => throw IllegalArgumentException(s"${mechanism.wireName} does not use a SCRAM HMAC")
+
   private[security] def digest(mechanism: SaslMechanism, value: Array[Byte]): Array[Byte] =
     MessageDigest.getInstance(digestAlgorithm(mechanism)).digest(value)
-
-  private[security] def keyBytes(mechanism: SaslMechanism): Int = mechanism match
-    case SaslMechanism.ScramSha256 => 32
-    case SaslMechanism.ScramSha512 => 64
-    case mechanism                 => throw IllegalArgumentException(s"${mechanism.wireName} does not use SCRAM keys")
 
   private def digestAlgorithm(mechanism: SaslMechanism): String = mechanism match
     case SaslMechanism.ScramSha256 => "SHA-256"
     case SaslMechanism.ScramSha512 => "SHA-512"
-    case mechanism                 => throw IllegalArgumentException(s"${mechanism.wireName} does not use a SCRAM digest")
+    case mechanism => throw IllegalArgumentException(s"${mechanism.wireName} does not use a SCRAM digest")
 
-  private def hmacAlgorithm(mechanism: SaslMechanism): String = mechanism match
-    case SaslMechanism.ScramSha256 => "HmacSHA256"
-    case SaslMechanism.ScramSha512 => "HmacSHA512"
-    case mechanism                 => throw IllegalArgumentException(s"${mechanism.wireName} does not use a SCRAM HMAC")
+  private[security] def keyBytes(mechanism: SaslMechanism): Int = mechanism match
+    case SaslMechanism.ScramSha256 => 32
+    case SaslMechanism.ScramSha512 => 64
+    case mechanism => throw IllegalArgumentException(s"${mechanism.wireName} does not use SCRAM keys")
 
   private def pbkdf2Algorithm(mechanism: SaslMechanism): String = mechanism match
     case SaslMechanism.ScramSha256 => "PBKDF2WithHmacSHA256"
     case SaslMechanism.ScramSha512 => "PBKDF2WithHmacSHA512"
-    case mechanism                 => throw IllegalArgumentException(s"${mechanism.wireName} does not use SCRAM PBKDF2")
+    case mechanism => throw IllegalArgumentException(s"${mechanism.wireName} does not use SCRAM PBKDF2")
+
+  private[security] def fromKeys(
+                                  mechanism: SaslMechanism,
+                                  iterations: Int,
+                                  salt: Array[Byte],
+                                  storedKey: Array[Byte],
+                                  serverKey: Array[Byte]
+                                ): ScramCredential = new ScramCredential(mechanism, iterations, salt, storedKey, serverKey)

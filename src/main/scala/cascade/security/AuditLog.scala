@@ -9,18 +9,18 @@ import java.time.Instant
 import java.util.concurrent.atomic.AtomicBoolean
 
 final case class AuditEvent(
-    eventType: String,
-    principal: String,
-    remoteAddress: String,
-    secure: Boolean,
-    decision: String,
-    operation: Option[String] = None,
-    resourceType: Option[String] = None,
-    resource: Option[String] = None,
-    mechanism: Option[String] = None
-)
+                             eventType: String,
+                             principal: String,
+                             remoteAddress: String,
+                             secure: Boolean,
+                             decision: String,
+                             operation: Option[String] = None,
+                             resourceType: Option[String] = None,
+                             resource: Option[String] = None,
+                             mechanism: Option[String] = None
+                           )
 
-final class AuditLog private (channel: FileChannel, forceEachEvent: Boolean) extends AutoCloseable:
+final class AuditLog private(channel: FileChannel, forceEachEvent: Boolean) extends AutoCloseable:
   private val closed = AtomicBoolean(false)
 
   def record(event: AuditEvent): Unit = synchronized {
@@ -41,16 +41,10 @@ final class AuditLog private (channel: FileChannel, forceEachEvent: Boolean) ext
     if forceEachEvent then channel.force(false)
   }
 
-  override def close(): Unit = synchronized {
-    if closed.compareAndSet(false, true) then
-      channel.force(false)
-      channel.close()
-  }
-
   private def escape(value: String): String =
     val result = StringBuilder(value.length + 16)
     value.foreach {
-      case '"'  => result.append("\\\"")
+      case '"' => result.append("\\\"")
       case '\\' => result.append("\\\\")
       case '\b' => result.append("\\b")
       case '\f' => result.append("\\f")
@@ -61,6 +55,12 @@ final class AuditLog private (channel: FileChannel, forceEachEvent: Boolean) ext
       case character => result.append(character)
     }
     result.result()
+
+  override def close(): Unit = synchronized {
+    if closed.compareAndSet(false, true) then
+      channel.force(false)
+      channel.close()
+  }
 
 object AuditLog:
   def open(path: Path, forceEachEvent: Boolean): AuditLog =

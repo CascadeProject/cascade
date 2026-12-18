@@ -1,59 +1,53 @@
 package cascade.cluster
 
-import cascade.concurrent.IoLock
-
 import cascade.broker.BrokerConfig
+import cascade.concurrent.IoLock
 import cascade.protocol.{ByteCursor, ByteWriter, Errors}
-import cascade.storage.{
-  BatchFingerprint,
-  PartitionCleanupCoordinator,
-  PartitionCleanupDecision,
-  PartitionLog,
-  StoragePressureException,
-  TopicRegistry
-}
-import java.util.concurrent.{Callable, ExecutorService, Executors, Future, TimeUnit}
-import java.util.concurrent.ConcurrentHashMap
+import cascade.storage.*
+
+import java.util.concurrent.*
 import java.util.concurrent.atomic.AtomicBoolean
 
 final case class ReplicatedAppendResult(errorCode: Short, baseOffset: Long)
+
 private final case class ReplicaRecoveryState(errorCode: Short, logStart: Long, logEnd: Long, highWatermark: Long)
+
 private final case class ReplicaRecoveryProbe(
-    errorCode: Short,
-    fingerprint: Option[BatchFingerprint]
-)
+                                               errorCode: Short,
+                                               fingerprint: Option[BatchFingerprint]
+                                             )
 
 trait ReplicatedAppender:
   def append(
-      topic: String,
-      partition: Int,
-      records: Array[Byte],
-      acknowledgements: Short,
-      timeoutMillis: Int
-  ): ReplicatedAppendResult
+              topic: String,
+              partition: Int,
+              records: Array[Byte],
+              acknowledgements: Short,
+              timeoutMillis: Int
+            ): ReplicatedAppendResult
 
 /** Synchronous leader-to-follower record-batch replication with ISR high-watermark commits. */
 final class ReplicationManager(
-    config: BrokerConfig,
-    cluster: ClusterManager,
-    registry: TopicRegistry,
-    peerClient: PeerTransport
-)
-    extends ReplicatedAppender,
-      PartitionCleanupCoordinator,
-      AutoCloseable:
+                                config: BrokerConfig,
+                                cluster: ClusterManager,
+                                registry: TopicRegistry,
+                                peerClient: PeerTransport
+                              )
+  extends ReplicatedAppender,
+    PartitionCleanupCoordinator,
+    AutoCloseable:
   private val executor: ExecutorService = Executors.newVirtualThreadPerTaskExecutor()
   private val partitionLocks = ConcurrentHashMap[String, IoLock]()
   private val recoveries = ConcurrentHashMap[String, ConcurrentHashMap[Int, Int]]()
   private val closed = AtomicBoolean(false)
 
   def append(
-      topic: String,
-      partition: Int,
-      records: Array[Byte],
-      acknowledgements: Short,
-      timeoutMillis: Int
-  ): ReplicatedAppendResult =
+              topic: String,
+              partition: Int,
+              records: Array[Byte],
+              acknowledgements: Short,
+              timeoutMillis: Int
+            ): ReplicatedAppendResult =
     if !cluster.isEnabled then
       registry.partition(topic, partition) match
         case Some(log) =>
@@ -76,131 +70,14 @@ final class ReplicationManager(
             else appendAsLeader(topic, partition, records, acknowledgements, timeoutMillis, metadata)
           }
 
-  /**
-   * Runs on the current leader. The partition lock fences Produce while the committed leader log
-   * replaces the returning replica's local copy. A successful session stays fenced until the
-   * controller commits ISR admission and explicitly releases it.
-   */
-  def recoverReplica(
-      topic: String,
-      partition: Int,
-      followerId: Int,
-      leaderEpoch: Int,
-      timeoutMillis: Int
-  ): Short =
-    val key = partitionKey(topic, partition)
-    val lock = partitionLocks.computeIfAbsent(key, _ => IoLock())
-    recoveryAccess(topic, partition, followerId, leaderEpoch) match
-      case denied if denied != Errors.None => denied
-      case _ =>
-        (registry.partition(topic, partition), nodeById(followerId)) match
-          case (None, _) => Errors.UnknownTopicOrPartition
-          case (_, None) => Errors.ReplicaNotAvailable
-          case (Some(log), Some(follower)) =>
-            try
-              // Copy the bulk of the committed log while Produce continues through the existing ISR.
-              copyCommittedLog(topic, partition, leaderEpoch, follower, log, timeoutMillis)
-              lock.exclusive {
-                recoveryAccess(topic, partition, followerId, leaderEpoch) match
-                  case denied if denied != Errors.None => denied
-                  case _ =>
-                    // Fence only the final delta and ISR metadata transition.
-                    copyCommittedLog(topic, partition, leaderEpoch, follower, log, timeoutMillis)
-                    recoveries.computeIfAbsent(key, _ => ConcurrentHashMap[Int, Int]()).put(followerId, leaderEpoch): Unit
-                    Errors.None
-              }
-            catch
-              case error: Throwable =>
-                System.err.println(
-                  s"Cascade replica recovery failed for $topic-$partition on node $followerId: ${error.getMessage}"
-                )
-                Errors.ReplicaNotAvailable
-
-  /** Releases a recovery fence after ISR admission, or cancels it when metadata commit fails. */
-  def completeReplicaRecovery(
-      topic: String,
-      partition: Int,
-      followerId: Int,
-      leaderEpoch: Int,
-      admitted: Boolean
-  ): Short =
-    val key = partitionKey(topic, partition)
-    val lock = partitionLocks.computeIfAbsent(key, _ => IoLock())
-    lock.exclusive {
-      Option(recoveries.get(key)).flatMap(sessions => Option(sessions.get(followerId))) match
-        case None => Errors.None
-        case Some(epoch) if epoch != leaderEpoch => Errors.InvalidRequest
-        case Some(_) if admitted && !cluster.partition(topic, partition).exists { metadata =>
-              metadata.leaderId == config.nodeId && metadata.leaderEpoch == leaderEpoch &&
-              metadata.inSyncReplicas.contains(followerId)
-            } => Errors.ReplicaNotAvailable
-        case Some(_) =>
-          val sessions = recoveries.get(key)
-          if sessions != null then
-            sessions.remove(followerId): Unit
-            if sessions.isEmpty then recoveries.remove(key, sessions): Unit
-          Errors.None
-    }
-
-  private def recoveryAccess(topic: String, partition: Int, followerId: Int, leaderEpoch: Int): Short =
-    if cluster.isBrokerFenced then Errors.BrokerNotAvailable
-    else cluster.partition(topic, partition) match
-      case None => Errors.UnknownTopicOrPartition
-      case Some(metadata) if metadata.leaderId != config.nodeId => Errors.NotLeaderOrFollower
-      case Some(metadata) if metadata.leaderEpoch != leaderEpoch => Errors.FencedLeaderEpoch
-      case Some(metadata) if !metadata.replicas.contains(followerId) || metadata.inSyncReplicas.contains(followerId) =>
-        Errors.InvalidRequest
-      case Some(_) => Errors.None
-
-  def handleInternal(apiKey: Short, cursor: ByteCursor): Array[Byte] = apiKey match
-    case InternalApi.ReplicaAppend => replicaAppend(cursor)
-    case InternalApi.ReplicaCommit => replicaCommit(cursor)
-    case InternalApi.ReplicaCatchUp => replicaCatchUp(cursor)
-    case InternalApi.ReplicaReset => replicaReset(cursor)
-    case InternalApi.ReplicaRecoveryComplete => replicaRecoveryComplete(cursor)
-    case InternalApi.ReplicaRecoveryState => replicaRecoveryState(cursor)
-    case InternalApi.ReplicaRecoveryProbe => replicaRecoveryProbe(cursor)
-    case InternalApi.ReplicaTruncate => replicaTruncate(cursor)
-    case InternalApi.ReplicaCleanupPrepare => replicaCleanupPrepare(cursor)
-    case InternalApi.ReplicaCleanupCommit => replicaCleanupCommit(cursor)
-    case _ => throw IllegalArgumentException(s"unsupported replication API: $apiKey")
-
-  override def run(
-      topic: String,
-      partition: Int,
-      log: PartitionLog,
-      nowMillis: Long,
-      retentionFloor: Long
-  ): Unit =
-    if !cluster.isEnabled || !cluster.supportsFeature(ClusterFeature.ReplicatedCleanup) then
-      log.runLifecycle(nowMillis, retentionFloor): Unit
-    else if !cluster.isBrokerFenced then
-      cluster.partition(topic, partition) match
-        case Some(metadata) if metadata.replicas.contains(config.nodeId) =>
-          val key = partitionKey(topic, partition)
-          val lock = partitionLocks.computeIfAbsent(key, _ => IoLock())
-          lock.exclusive {
-            if metadata.leaderId == config.nodeId && metadata.inSyncReplicas.contains(config.nodeId) &&
-                !Option(recoveries.get(key)).exists(!_.isEmpty)
-            then
-              coordinateCleanup(topic, partition, log, nowMillis, retentionFloor, metadata)
-            else log.applyCommittedCleanup(): Unit
-          }
-        case _ => ()
-
-  override def close(): Unit =
-    if closed.compareAndSet(false, true) then
-      executor.shutdownNow(): Unit
-      executor.awaitTermination(5L, TimeUnit.SECONDS): Unit
-
   private def appendAsLeader(
-      topic: String,
-      partition: Int,
-      records: Array[Byte],
-      acknowledgements: Short,
-      timeoutMillis: Int,
-      metadata: PartitionMetadata
-  ): ReplicatedAppendResult =
+                              topic: String,
+                              partition: Int,
+                              records: Array[Byte],
+                              acknowledgements: Short,
+                              timeoutMillis: Int,
+                              metadata: PartitionMetadata
+                            ): ReplicatedAppendResult =
     if acknowledgements == -1 && metadata.inSyncReplicas.size < config.minInSyncReplicas then
       ReplicatedAppendResult(Errors.NotEnoughReplicas, -1L)
     else
@@ -256,6 +133,222 @@ final class ReplicationManager(
           if acknowledgements == -1 && !allInSyncReplicasAcknowledged then
             ReplicatedAppendResult(Errors.NotEnoughReplicasAfterAppend, appended.baseOffset)
           else ReplicatedAppendResult(Errors.None, appended.baseOffset)
+
+  private def rollbackUncommittedAppend(
+                                         topic: String,
+                                         partition: Int,
+                                         leaderEpoch: Int,
+                                         baseOffset: Long,
+                                         followers: Vector[ClusterNode],
+                                         log: cascade.storage.PartitionLog,
+                                         timeoutMillis: Int
+                                       ): Unit =
+    val payload = ByteWriter()
+      .writeString(topic)
+      .writeInt(partition)
+      .writeInt(config.nodeId)
+      .writeInt(leaderEpoch)
+      .writeLong(baseOffset)
+      .result()
+    invokePeers(followers, timeoutMillis) { follower =>
+      val response = peerClient.call(follower, InternalApi.ReplicaTruncate, payload, timeoutMillis)
+      val accepted = response.readShort() == Errors.None
+      response.ensureFullyRead()
+      accepted
+    }: Unit
+    log.truncateReplicaTo(baseOffset)
+
+  private def nodeById(id: Int): Option[ClusterNode] = cluster.clusterNodes.find(_.id == id)
+
+  private def invokePeers(
+                           nodes: Vector[ClusterNode],
+                           timeoutMillis: Int
+                         )(operation: ClusterNode => Boolean): Vector[ClusterNode] =
+    val futures: Vector[(ClusterNode, Future[Boolean])] = nodes.map { node =>
+      node -> executor.submit(new Callable[Boolean]:
+        override def call(): Boolean =
+          try operation(node)
+          catch case _: Throwable => false
+      )
+    }
+    val deadline = System.nanoTime() + timeoutMillis.toLong * 1_000_000L
+    futures.flatMap { case (node, future) =>
+      val remaining = deadline - System.nanoTime()
+      if remaining <= 0L then
+        future.cancel(true): Unit
+        None
+      else
+        try Option.when(future.get(remaining, TimeUnit.NANOSECONDS))(node)
+        catch
+          case _: Throwable =>
+            future.cancel(true): Unit
+            None
+    }
+
+  private def partitionKey(topic: String, partition: Int): String = s"$topic-$partition"
+
+  /**
+   * Runs on the current leader. The partition lock fences Produce while the committed leader log
+   * replaces the returning replica's local copy. A successful session stays fenced until the
+   * controller commits ISR admission and explicitly releases it.
+   */
+  def recoverReplica(
+                      topic: String,
+                      partition: Int,
+                      followerId: Int,
+                      leaderEpoch: Int,
+                      timeoutMillis: Int
+                    ): Short =
+    val key = partitionKey(topic, partition)
+    val lock = partitionLocks.computeIfAbsent(key, _ => IoLock())
+    recoveryAccess(topic, partition, followerId, leaderEpoch) match
+      case denied if denied != Errors.None => denied
+      case _ =>
+        (registry.partition(topic, partition), nodeById(followerId)) match
+          case (None, _) => Errors.UnknownTopicOrPartition
+          case (_, None) => Errors.ReplicaNotAvailable
+          case (Some(log), Some(follower)) =>
+            try
+              // Copy the bulk of the committed log while Produce continues through the existing ISR.
+              copyCommittedLog(topic, partition, leaderEpoch, follower, log, timeoutMillis)
+              lock.exclusive {
+                recoveryAccess(topic, partition, followerId, leaderEpoch) match
+                  case denied if denied != Errors.None => denied
+                  case _ =>
+                    // Fence only the final delta and ISR metadata transition.
+                    copyCommittedLog(topic, partition, leaderEpoch, follower, log, timeoutMillis)
+                    recoveries.computeIfAbsent(key, _ => ConcurrentHashMap[Int, Int]()).put(followerId, leaderEpoch): Unit
+                    Errors.None
+              }
+            catch
+              case error: Throwable =>
+                System.err.println(
+                  s"Cascade replica recovery failed for $topic-$partition on node $followerId: ${error.getMessage}"
+                )
+                Errors.ReplicaNotAvailable
+
+  /** Releases a recovery fence after ISR admission, or cancels it when metadata commit fails. */
+  def completeReplicaRecovery(
+                               topic: String,
+                               partition: Int,
+                               followerId: Int,
+                               leaderEpoch: Int,
+                               admitted: Boolean
+                             ): Short =
+    val key = partitionKey(topic, partition)
+    val lock = partitionLocks.computeIfAbsent(key, _ => IoLock())
+    lock.exclusive {
+      Option(recoveries.get(key)).flatMap(sessions => Option(sessions.get(followerId))) match
+        case None => Errors.None
+        case Some(epoch) if epoch != leaderEpoch => Errors.InvalidRequest
+        case Some(_) if admitted && !cluster.partition(topic, partition).exists { metadata =>
+          metadata.leaderId == config.nodeId && metadata.leaderEpoch == leaderEpoch &&
+            metadata.inSyncReplicas.contains(followerId)
+        } => Errors.ReplicaNotAvailable
+        case Some(_) =>
+          val sessions = recoveries.get(key)
+          if sessions != null then
+            sessions.remove(followerId): Unit
+            if sessions.isEmpty then recoveries.remove(key, sessions): Unit
+          Errors.None
+    }
+
+  def handleInternal(apiKey: Short, cursor: ByteCursor): Array[Byte] = apiKey match
+    case InternalApi.ReplicaAppend => replicaAppend(cursor)
+    case InternalApi.ReplicaCommit => replicaCommit(cursor)
+    case InternalApi.ReplicaCatchUp => replicaCatchUp(cursor)
+    case InternalApi.ReplicaReset => replicaReset(cursor)
+    case InternalApi.ReplicaRecoveryComplete => replicaRecoveryComplete(cursor)
+    case InternalApi.ReplicaRecoveryState => replicaRecoveryState(cursor)
+    case InternalApi.ReplicaRecoveryProbe => replicaRecoveryProbe(cursor)
+    case InternalApi.ReplicaTruncate => replicaTruncate(cursor)
+    case InternalApi.ReplicaCleanupPrepare => replicaCleanupPrepare(cursor)
+    case InternalApi.ReplicaCleanupCommit => replicaCleanupCommit(cursor)
+    case _ => throw IllegalArgumentException(s"unsupported replication API: $apiKey")
+
+  override def run(
+                    topic: String,
+                    partition: Int,
+                    log: PartitionLog,
+                    nowMillis: Long,
+                    retentionFloor: Long
+                  ): Unit =
+    if !cluster.isEnabled || !cluster.supportsFeature(ClusterFeature.ReplicatedCleanup) then
+      log.runLifecycle(nowMillis, retentionFloor): Unit
+    else if !cluster.isBrokerFenced then
+      cluster.partition(topic, partition) match
+        case Some(metadata) if metadata.replicas.contains(config.nodeId) =>
+          val key = partitionKey(topic, partition)
+          val lock = partitionLocks.computeIfAbsent(key, _ => IoLock())
+          lock.exclusive {
+            if metadata.leaderId == config.nodeId && metadata.inSyncReplicas.contains(config.nodeId) &&
+              !Option(recoveries.get(key)).exists(!_.isEmpty)
+            then
+              coordinateCleanup(topic, partition, log, nowMillis, retentionFloor, metadata)
+            else log.applyCommittedCleanup(): Unit
+          }
+        case _ => ()
+
+  private def coordinateCleanup(
+                                 topic: String,
+                                 partition: Int,
+                                 log: PartitionLog,
+                                 nowMillis: Long,
+                                 retentionFloor: Long,
+                                 metadata: PartitionMetadata
+                               ): Unit =
+    val followerIds = metadata.inSyncReplicas.filterNot(_ == config.nodeId)
+    val followers = followerIds.flatMap(nodeById)
+    if followers.size != followerIds.size then return
+    log.cleanupProgress._1.foreach { committed =>
+      replicateCleanup(followers, InternalApi.ReplicaCleanupCommit, topic, partition, committed)
+      log.applyCommittedCleanup(): Unit
+    }
+
+    val plan = log.planLifecycle(nowMillis, retentionFloor)
+    if plan.hasWork(log.logStartOffset) then
+      val decision = PartitionCleanupDecision(
+        metadata.leaderEpoch,
+        log.nextCleanupGeneration(metadata.leaderEpoch),
+        plan
+      )
+      log.prepareCleanup(decision)
+      val prepared = replicateCleanup(followers, InternalApi.ReplicaCleanupPrepare, topic, partition, decision)
+      if prepared.size == followers.size then
+        log.commitCleanup(decision)
+        replicateCleanup(followers, InternalApi.ReplicaCleanupCommit, topic, partition, decision)
+        log.applyCommittedCleanup(): Unit
+    else log.recordLifecycleCheck()
+
+  private def replicateCleanup(
+                                followers: Vector[ClusterNode],
+                                apiKey: Short,
+                                topic: String,
+                                partition: Int,
+                                decision: PartitionCleanupDecision
+                              ): Vector[ClusterNode] =
+    val payload = ReplicaCleanupCodec.encode(ReplicaCleanupRequest(topic, partition, config.nodeId, decision))
+    invokePeers(followers, config.peerTimeoutMillis) { follower =>
+      val response = peerClient.call(follower, apiKey, payload, config.peerTimeoutMillis)
+      val accepted = response.readShort() == Errors.None
+      response.ensureFullyRead()
+      accepted
+    }
+
+  override def close(): Unit =
+    if closed.compareAndSet(false, true) then
+      executor.shutdownNow(): Unit
+      executor.awaitTermination(5L, TimeUnit.SECONDS): Unit
+
+  private def recoveryAccess(topic: String, partition: Int, followerId: Int, leaderEpoch: Int): Short =
+    if cluster.isBrokerFenced then Errors.BrokerNotAvailable
+    else cluster.partition(topic, partition) match
+      case None => Errors.UnknownTopicOrPartition
+      case Some(metadata) if metadata.leaderId != config.nodeId => Errors.NotLeaderOrFollower
+      case Some(metadata) if metadata.leaderEpoch != leaderEpoch => Errors.FencedLeaderEpoch
+      case Some(metadata) if !metadata.replicas.contains(followerId) || metadata.inSyncReplicas.contains(followerId) =>
+        Errors.InvalidRequest
+      case Some(_) => Errors.None
 
   private def replicaAppend(cursor: ByteCursor): Array[Byte] =
     val topic = cursor.readString()
@@ -440,7 +533,7 @@ final class ReplicationManager(
     else cluster.partition(request.topic, request.partition) match
       case None => Errors.UnknownTopicOrPartition
       case Some(metadata) if metadata.leaderId != request.leaderId ||
-          metadata.leaderEpoch != request.decision.leaderEpoch => Errors.FencedLeaderEpoch
+        metadata.leaderEpoch != request.decision.leaderEpoch => Errors.FencedLeaderEpoch
       case Some(metadata) if metadata.leaderId == config.nodeId || !metadata.replicas.contains(config.nodeId) =>
         Errors.NotLeaderOrFollower
       case Some(_) => Errors.None
@@ -473,84 +566,14 @@ final class ReplicationManager(
       .writeLong(fingerprint.digestHigh)
       .writeLong(fingerprint.digestLow): Unit
 
-  private def rollbackUncommittedAppend(
-      topic: String,
-      partition: Int,
-      leaderEpoch: Int,
-      baseOffset: Long,
-      followers: Vector[ClusterNode],
-      log: cascade.storage.PartitionLog,
-      timeoutMillis: Int
-  ): Unit =
-    val payload = ByteWriter()
-      .writeString(topic)
-      .writeInt(partition)
-      .writeInt(config.nodeId)
-      .writeInt(leaderEpoch)
-      .writeLong(baseOffset)
-      .result()
-    invokePeers(followers, timeoutMillis) { follower =>
-      val response = peerClient.call(follower, InternalApi.ReplicaTruncate, payload, timeoutMillis)
-      val accepted = response.readShort() == Errors.None
-      response.ensureFullyRead()
-      accepted
-    }: Unit
-    log.truncateReplicaTo(baseOffset)
-
-  private def coordinateCleanup(
-      topic: String,
-      partition: Int,
-      log: PartitionLog,
-      nowMillis: Long,
-      retentionFloor: Long,
-      metadata: PartitionMetadata
-  ): Unit =
-    val followerIds = metadata.inSyncReplicas.filterNot(_ == config.nodeId)
-    val followers = followerIds.flatMap(nodeById)
-    if followers.size != followerIds.size then return
-    log.cleanupProgress._1.foreach { committed =>
-      replicateCleanup(followers, InternalApi.ReplicaCleanupCommit, topic, partition, committed)
-      log.applyCommittedCleanup(): Unit
-    }
-
-    val plan = log.planLifecycle(nowMillis, retentionFloor)
-    if plan.hasWork(log.logStartOffset) then
-      val decision = PartitionCleanupDecision(
-        metadata.leaderEpoch,
-        log.nextCleanupGeneration(metadata.leaderEpoch),
-        plan
-      )
-      log.prepareCleanup(decision)
-      val prepared = replicateCleanup(followers, InternalApi.ReplicaCleanupPrepare, topic, partition, decision)
-      if prepared.size == followers.size then
-        log.commitCleanup(decision)
-        replicateCleanup(followers, InternalApi.ReplicaCleanupCommit, topic, partition, decision)
-        log.applyCommittedCleanup(): Unit
-    else log.recordLifecycleCheck()
-
-  private def replicateCleanup(
-      followers: Vector[ClusterNode],
-      apiKey: Short,
-      topic: String,
-      partition: Int,
-      decision: PartitionCleanupDecision
-  ): Vector[ClusterNode] =
-    val payload = ReplicaCleanupCodec.encode(ReplicaCleanupRequest(topic, partition, config.nodeId, decision))
-    invokePeers(followers, config.peerTimeoutMillis) { follower =>
-      val response = peerClient.call(follower, apiKey, payload, config.peerTimeoutMillis)
-      val accepted = response.readShort() == Errors.None
-      response.ensureFullyRead()
-      accepted
-    }
-
   private def copyCommittedLog(
-      topic: String,
-      partition: Int,
-      leaderEpoch: Int,
-      follower: ClusterNode,
-      log: cascade.storage.PartitionLog,
-      timeoutMillis: Int
-  ): Unit =
+                                topic: String,
+                                partition: Int,
+                                leaderEpoch: Int,
+                                follower: ClusterNode,
+                                log: cascade.storage.PartitionLog,
+                                timeoutMillis: Int
+                              ): Unit =
     val leaderStart = log.logStartOffset
     val targetHighWatermark = log.highWatermark
     val followerState = readRecoveryState(topic, partition, leaderEpoch, follower, timeoutMillis)
@@ -614,12 +637,12 @@ final class ReplicationManager(
     synchronizeFollowerCleanup(topic, partition, leaderEpoch, follower, log)
 
   private def synchronizeFollowerCleanup(
-      topic: String,
-      partition: Int,
-      leaderEpoch: Int,
-      follower: ClusterNode,
-      log: PartitionLog
-  ): Unit =
+                                          topic: String,
+                                          partition: Int,
+                                          leaderEpoch: Int,
+                                          follower: ClusterNode,
+                                          log: PartitionLog
+                                        ): Unit =
     log.cleanupProgress._1.foreach { recovered =>
       val decision =
         if recovered.leaderEpoch == leaderEpoch then recovered
@@ -635,12 +658,12 @@ final class ReplicationManager(
     }
 
   private def readRecoveryState(
-      topic: String,
-      partition: Int,
-      leaderEpoch: Int,
-      follower: ClusterNode,
-      timeoutMillis: Int
-  ): ReplicaRecoveryState =
+                                 topic: String,
+                                 partition: Int,
+                                 leaderEpoch: Int,
+                                 follower: ClusterNode,
+                                 timeoutMillis: Int
+                               ): ReplicaRecoveryState =
     val payload = ByteWriter()
       .writeString(topic)
       .writeInt(partition)
@@ -653,16 +676,16 @@ final class ReplicationManager(
     state
 
   private def findCommonOffset(
-      topic: String,
-      partition: Int,
-      leaderEpoch: Int,
-      follower: ClusterNode,
-      log: cascade.storage.PartitionLog,
-      leaderStart: Long,
-      targetHighWatermark: Long,
-      followerState: ReplicaRecoveryState,
-      timeoutMillis: Int
-  ): Long =
+                                topic: String,
+                                partition: Int,
+                                leaderEpoch: Int,
+                                follower: ClusterNode,
+                                log: cascade.storage.PartitionLog,
+                                leaderStart: Long,
+                                targetHighWatermark: Long,
+                                followerState: ReplicaRecoveryState,
+                                timeoutMillis: Int
+                              ): Long =
     val overlapStart = math.max(leaderStart, followerState.logStart)
     val overlapEnd = math.min(targetHighWatermark, followerState.logEnd)
     if overlapEnd <= overlapStart then leaderStart
@@ -694,14 +717,14 @@ final class ReplicationManager(
       common
 
   private def probeFollower(
-      topic: String,
-      partition: Int,
-      leaderEpoch: Int,
-      follower: ClusterNode,
-      offsetInclusive: Long,
-      endOffsetExclusive: Long,
-      timeoutMillis: Int
-  ): ReplicaRecoveryProbe =
+                             topic: String,
+                             partition: Int,
+                             leaderEpoch: Int,
+                             follower: ClusterNode,
+                             offsetInclusive: Long,
+                             endOffsetExclusive: Long,
+                             timeoutMillis: Int
+                           ): ReplicaRecoveryProbe =
     val payload = ByteWriter()
       .writeString(topic)
       .writeInt(partition)
@@ -725,13 +748,13 @@ final class ReplicationManager(
     ReplicaRecoveryProbe(error, fingerprint)
 
   private def truncateFollower(
-      topic: String,
-      partition: Int,
-      leaderEpoch: Int,
-      follower: ClusterNode,
-      offsetExclusive: Long,
-      timeoutMillis: Int
-  ): Unit =
+                                topic: String,
+                                partition: Int,
+                                leaderEpoch: Int,
+                                follower: ClusterNode,
+                                offsetExclusive: Long,
+                                timeoutMillis: Int
+                              ): Unit =
     val payload = ByteWriter()
       .writeString(topic)
       .writeInt(partition)
@@ -745,13 +768,13 @@ final class ReplicationManager(
     if error != Errors.None then throw IllegalStateException(s"replica truncate returned error $error")
 
   private def resetFollower(
-      topic: String,
-      partition: Int,
-      leaderEpoch: Int,
-      follower: ClusterNode,
-      startOffset: Long,
-      timeoutMillis: Int
-  ): Unit =
+                             topic: String,
+                             partition: Int,
+                             leaderEpoch: Int,
+                             follower: ClusterNode,
+                             startOffset: Long,
+                             timeoutMillis: Int
+                           ): Unit =
     val payload = ByteWriter()
       .writeString(topic)
       .writeInt(partition)
@@ -765,41 +788,12 @@ final class ReplicationManager(
     if error != Errors.None then throw IllegalStateException(s"replica reset returned error $error")
 
   private def callRecoveryPeer(
-      follower: ClusterNode,
-      apiKey: Short,
-      payload: Array[Byte],
-      timeoutMillis: Int
-  ): ByteCursor =
+                                follower: ClusterNode,
+                                apiKey: Short,
+                                payload: Array[Byte],
+                                timeoutMillis: Int
+                              ): ByteCursor =
     try peerClient.call(follower, apiKey, payload, timeoutMillis)
     catch case _: Throwable =>
       // Recovery operations are idempotent and the transport may still own a pre-restart socket.
       peerClient.call(follower, apiKey, payload, timeoutMillis)
-
-  private def nodeById(id: Int): Option[ClusterNode] = cluster.clusterNodes.find(_.id == id)
-
-  private def partitionKey(topic: String, partition: Int): String = s"$topic-$partition"
-
-  private def invokePeers(
-      nodes: Vector[ClusterNode],
-      timeoutMillis: Int
-  )(operation: ClusterNode => Boolean): Vector[ClusterNode] =
-    val futures: Vector[(ClusterNode, Future[Boolean])] = nodes.map { node =>
-      node -> executor.submit(new Callable[Boolean]:
-        override def call(): Boolean =
-          try operation(node)
-          catch case _: Throwable => false
-      )
-    }
-    val deadline = System.nanoTime() + timeoutMillis.toLong * 1_000_000L
-    futures.flatMap { case (node, future) =>
-      val remaining = deadline - System.nanoTime()
-      if remaining <= 0L then
-        future.cancel(true): Unit
-        None
-      else
-        try Option.when(future.get(remaining, TimeUnit.NANOSECONDS))(node)
-        catch
-          case _: Throwable =>
-            future.cancel(true): Unit
-            None
-    }

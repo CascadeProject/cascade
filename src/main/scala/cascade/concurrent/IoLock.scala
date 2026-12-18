@@ -14,5 +14,7 @@ private[cascade] final class IoLock:
     finally lock.unlock()
 
   def awaitChange(): Unit = changed.await()
+
   def awaitChange(millis: Long): Unit = changed.await(millis, TimeUnit.MILLISECONDS): Unit
+
   def signalChange(): Unit = changed.signalAll()

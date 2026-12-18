@@ -4,14 +4,12 @@ import cascade.coordinator.{CoordinatorDelta, CoordinatorShard, CoordinatorShard
 import cascade.protocol.{ByteCursor, ByteWriter, ProtocolException}
 
 final case class PreparedShardRecord(bytes: Array[Byte], references: Set[ShardObjectRef], isDelta: Boolean)
+
 final case class ReplayedShardRecord(metadata: ClusterMetadata, references: Set[ShardObjectRef])
 
 /** A forced journal marker is the only publication point for prepared shard objects. */
 object ShardMetadataRecord:
   val Format: Short = -11
-
-  def enabled(metadata: ClusterMetadata): Boolean =
-    metadata.featureLevels.getOrElse(ClusterFeature.ShardObjectStorage, 0.toShort) >= 1 && MetadataDelta.enabled(metadata)
 
   def isRecord(bytes: Array[Byte]): Boolean = ByteCursor(bytes).readShort() == Format
 
@@ -44,6 +42,9 @@ object ShardMetadataRecord:
     ShardObjectRef.write(writer, group)
     ShardObjectRef.write(writer, delivery)
     PreparedShardRecord(writer.result(), Set(group, delivery), isDelta = false)
+
+  def enabled(metadata: ClusterMetadata): Boolean =
+    metadata.featureLevels.getOrElse(ClusterFeature.ShardObjectStorage, 0.toShort) >= 1 && MetadataDelta.enabled(metadata)
 
   private def snapshotHeader(metadata: ClusterMetadata): Array[Byte] =
     val skeleton = metadata.copy(coordinator = metadata.coordinator.copy(groupState = Vector.empty, deliveryState = Vector.empty))

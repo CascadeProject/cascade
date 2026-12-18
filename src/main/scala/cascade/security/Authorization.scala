@@ -10,8 +10,8 @@ enum AclEffect:
 object AclEffect:
   def parse(value: String): AclEffect = value.toLowerCase match
     case "allow" => AclEffect.Allow
-    case "deny"  => AclEffect.Deny
-    case other   => throw IllegalArgumentException(s"invalid ACL effect: $other")
+    case "deny" => AclEffect.Deny
+    case other => throw IllegalArgumentException(s"invalid ACL effect: $other")
 
 enum AclOperation:
   case Read, Write, Create, Delete, Alter, Describe, ClusterAction, IdempotentWrite, All
@@ -42,14 +42,14 @@ enum AclPatternFilter:
   case Any, Match, Literal, Prefixed
 
 final case class AclRule(
-    effect: AclEffect,
-    principal: String,
-    operation: AclOperation,
-    resourceType: ResourceType,
-    resourcePattern: String,
-    patternType: AclPatternType = AclPatternType.Literal,
-    host: String = "*"
-):
+                          effect: AclEffect,
+                          principal: String,
+                          operation: AclOperation,
+                          resourceType: ResourceType,
+                          resourcePattern: String,
+                          patternType: AclPatternType = AclPatternType.Literal,
+                          host: String = "*"
+                        ):
   require(principal.nonEmpty, "ACL principal cannot be empty")
   require(resourcePattern.nonEmpty, "ACL resource pattern cannot be empty")
   require(host.nonEmpty, "ACL host cannot be empty")
@@ -60,44 +60,44 @@ final case class AclRule(
       (operation == AclOperation.All || operation == candidateOperation) && resourceType == resource.resourceType &&
       resourceMatches(resource.name)
 
+  private def resourceMatches(value: String): Boolean = patternType match
+    case AclPatternType.Literal => resourcePattern == "*" || resourcePattern == value
+    case AclPatternType.Prefixed => value.startsWith(resourcePattern)
+
+  private def principalMatches(rulePrincipal: String, candidate: String): Boolean =
+    rulePrincipal == "*" || canonicalPrincipal(rulePrincipal) == canonicalPrincipal(candidate)
+
+  private def canonicalPrincipal(value: String): String = value.stripPrefix("User:")
+
+  private def hostMatches(ruleHost: String, candidate: String): Boolean = ruleHost == "*" || ruleHost == candidate
+
   def matchesFilter(filter: AclFilter): Boolean =
     filter.resourceType.forall(_ == resourceType) && filter.resourceName.forall(nameMatchesFilter(_, filter.patternType)) &&
       filter.principal.forall(principalMatches(principal, _)) && filter.host.forall(hostMatches(host, _)) &&
       filter.operation.forall(candidate => candidate == AclOperation.All || candidate == operation) &&
       filter.effect.forall(_ == effect)
 
-  private def resourceMatches(value: String): Boolean = patternType match
-    case AclPatternType.Literal  => resourcePattern == "*" || resourcePattern == value
-    case AclPatternType.Prefixed => value.startsWith(resourcePattern)
-
   private def nameMatchesFilter(name: String, filterType: AclPatternFilter): Boolean = filterType match
-    case AclPatternFilter.Any      => resourcePattern == name
-    case AclPatternFilter.Literal  => patternType == AclPatternType.Literal && resourcePattern == name
+    case AclPatternFilter.Any => resourcePattern == name
+    case AclPatternFilter.Literal => patternType == AclPatternType.Literal && resourcePattern == name
     case AclPatternFilter.Prefixed => patternType == AclPatternType.Prefixed && resourcePattern == name
     case AclPatternFilter.Match =>
       (patternType == AclPatternType.Literal && (resourcePattern == "*" || resourcePattern == name)) ||
         (patternType == AclPatternType.Prefixed && name.startsWith(resourcePattern))
 
-  private def principalMatches(rulePrincipal: String, candidate: String): Boolean =
-    rulePrincipal == "*" || canonicalPrincipal(rulePrincipal) == canonicalPrincipal(candidate)
-
-  private def hostMatches(ruleHost: String, candidate: String): Boolean = ruleHost == "*" || ruleHost == candidate
-
-  private def canonicalPrincipal(value: String): String = value.stripPrefix("User:")
-
 final case class AclFilter(
-    resourceType: Option[ResourceType],
-    resourceName: Option[String],
-    patternType: AclPatternFilter,
-    principal: Option[String],
-    host: Option[String],
-    operation: Option[AclOperation],
-    effect: Option[AclEffect]
-)
+                            resourceType: Option[ResourceType],
+                            resourceName: Option[String],
+                            patternType: AclPatternFilter,
+                            principal: Option[String],
+                            host: Option[String],
+                            operation: Option[AclOperation],
+                            effect: Option[AclEffect]
+                          )
 
 final case class Resource(resourceType: ResourceType, name: String)
 
-final class AclAuthorizer private (val rules: Vector[AclRule], superUsers: Set[String]):
+final class AclAuthorizer private(val rules: Vector[AclRule], superUsers: Set[String]):
   def authorize(principal: String, operation: AclOperation, resource: Resource, host: String = "*"): Boolean =
     authorizeAny(Set(principal), operation, resource, host)
 
@@ -109,8 +109,6 @@ final class AclAuthorizer private (val rules: Vector[AclRule], superUsers: Set[S
 
 object AclAuthorizer:
   def load(path: Path, superUsers: Set[String]): AclAuthorizer = AclAuthorizer(parse(path), superUsers)
-
-  def fromRules(rules: Vector[AclRule], superUsers: Set[String]): AclAuthorizer = AclAuthorizer(rules, superUsers)
 
   def parse(path: Path): Vector[AclRule] =
     Files.readAllLines(path, StandardCharsets.UTF_8).asScala.iterator.zipWithIndex.flatMap { case (raw, index) =>
@@ -137,6 +135,8 @@ object AclAuthorizer:
           )
         )
     }.toVector
+
+  def fromRules(rules: Vector[AclRule], superUsers: Set[String]): AclAuthorizer = AclAuthorizer(rules, superUsers)
 
   def render(rules: Vector[AclRule]): String =
     rules.map { rule =>

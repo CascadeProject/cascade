@@ -26,5 +26,5 @@ private[cascade] final class ShardEncodingCache[A](size: Int, encode: A => Vecto
   }
 
 private[cascade] final case class EncodedShards(
-    payloads: Vector[Vector[Byte]], encoded: Int, reused: Int, encodedBytes: Long
-)
+                                                 payloads: Vector[Vector[Byte]], encoded: Int, reused: Int, encodedBytes: Long
+                                               )

@@ -1,18 +1,18 @@
 package cascade.operations
 
-import java.util.concurrent.{Executors, ScheduledExecutorService, TimeUnit}
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
+import java.util.concurrent.{Executors, ScheduledExecutorService, TimeUnit}
 import scala.util.control.NonFatal
 
 final class CapacityMonitor(
-    config: CapacityAlertConfig,
-    snapshot: () => BrokerMetricsSnapshot,
-    limits: CapacityLimits,
-    onRaised: CapacityAlert => Unit,
-    onResolved: String => Unit,
-    onError: Throwable => Unit = _ => (),
-    clockMillis: () => Long = () => System.currentTimeMillis()
-) extends AutoCloseable:
+                             config: CapacityAlertConfig,
+                             snapshot: () => BrokerMetricsSnapshot,
+                             limits: CapacityLimits,
+                             onRaised: CapacityAlert => Unit,
+                             onResolved: String => Unit,
+                             onError: Throwable => Unit = _ => (),
+                             clockMillis: () => Long = () => System.currentTimeMillis()
+                           ) extends AutoCloseable:
   private val executor: ScheduledExecutorService =
     Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("cascade-capacity-monitor").factory())
   private val active = AtomicReference(Map.empty[String, Long])
@@ -29,7 +29,9 @@ final class CapacityMonitor(
       TimeUnit.MILLISECONDS
     ): Unit
 
-  def activeAlerts: Set[String] = active.get().keySet
+  private def safePoll(): Unit =
+    try poll()
+    catch case NonFatal(error) => onError(error)
 
   private[operations] def poll(): Unit = synchronized {
     val now = clockMillis()
@@ -50,10 +52,8 @@ final class CapacityMonitor(
     active.set(next.toMap)
   }
 
+  def activeAlerts: Set[String] = active.get().keySet
+
   override def close(): Unit =
     if closed.compareAndSet(false, true) then executor.shutdownNow(): Unit
-
-  private def safePoll(): Unit =
-    try poll()
-    catch case NonFatal(error) => onError(error)
 

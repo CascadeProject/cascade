@@ -1,10 +1,10 @@
 package cascade.storage
 
 import cascade.protocol.ProtocolException
+
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
-import java.nio.file.StandardOpenOption
-import java.nio.file.{Files, Path}
+import java.nio.file.{Files, Path, StandardOpenOption}
 import java.util.zip.CRC32C
 
 /** Atomic bounded snapshot of the producer batches needed for idempotent retry validation. */
@@ -65,6 +65,20 @@ private[storage] final class ProducerStateCheckpoint(path: Path, historyLimit: I
     retained
   }
 
+  private def encodeEntry(buffer: ByteBuffer, value: RecordBatchMetadata): Unit =
+    validateEntry(value)
+    buffer.putLong(value.baseOffset)
+    buffer.putLong(value.lastOffset)
+    buffer.putLong(value.producerId)
+    buffer.putShort(value.producerEpoch)
+    val flags = (if value.transactional then 1 else 0) | (if value.control then 2 else 0)
+    buffer.putShort(flags.toShort)
+    buffer.putInt(value.baseSequence)
+    buffer.putInt(value.lastSequence)
+    buffer.putInt(value.recordCount)
+    buffer.putLong(value.maxTimestamp)
+    buffer.putInt(value.compressionType): Unit
+
   private def load(): Vector[RecordBatchMetadata] =
     if !Files.exists(path) then Vector.empty
     else
@@ -103,20 +117,6 @@ private[storage] final class ProducerStateCheckpoint(path: Path, historyLimit: I
       first
     }
 
-  private def encodeEntry(buffer: ByteBuffer, value: RecordBatchMetadata): Unit =
-    validateEntry(value)
-    buffer.putLong(value.baseOffset)
-    buffer.putLong(value.lastOffset)
-    buffer.putLong(value.producerId)
-    buffer.putShort(value.producerEpoch)
-    val flags = (if value.transactional then 1 else 0) | (if value.control then 2 else 0)
-    buffer.putShort(flags.toShort)
-    buffer.putInt(value.baseSequence)
-    buffer.putInt(value.lastSequence)
-    buffer.putInt(value.recordCount)
-    buffer.putLong(value.maxTimestamp)
-    buffer.putInt(value.compressionType): Unit
-
   private def decodeEntry(buffer: ByteBuffer): RecordBatchMetadata =
     val baseOffset = buffer.getLong()
     val lastOffset = buffer.getLong()
@@ -147,6 +147,6 @@ private[storage] final class ProducerStateCheckpoint(path: Path, historyLimit: I
 
   private def validateEntry(value: RecordBatchMetadata): Unit =
     if value.baseOffset < 0L || value.lastOffset < value.baseOffset || value.producerId < 0L ||
-        value.producerEpoch < 0 || value.baseSequence < 0 || value.lastSequence < 0 || value.recordCount <= 0 ||
-        value.compressionType < 0 || value.compressionType > 4
+      value.producerEpoch < 0 || value.baseSequence < 0 || value.lastSequence < 0 || value.recordCount <= 0 ||
+      value.compressionType < 0 || value.compressionType > 4
     then throw ProtocolException("invalid producer-state checkpoint entry")

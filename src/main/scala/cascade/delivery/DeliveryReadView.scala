@@ -3,12 +3,12 @@ package cascade.delivery
 import cascade.storage.{RecordBatchMetadata, TopicPartition}
 
 /** Indexed immutable transaction visibility derived only from acknowledged state. */
-private[cascade] final case class DeliveryReadView private (
-    imageVersion: Long,
-    activeFirstOffsets: Map[TopicPartition, Long],
-    retentionFirstOffsets: Map[TopicPartition, Long],
-    completedByProducer: Map[(Long, Short), Vector[CompletedTransaction]]
-):
+private[cascade] final case class DeliveryReadView private(
+                                                            imageVersion: Long,
+                                                            activeFirstOffsets: Map[TopicPartition, Long],
+                                                            retentionFirstOffsets: Map[TopicPartition, Long],
+                                                            completedByProducer: Map[(Long, Short), Vector[CompletedTransaction]]
+                                                          ):
   def lastStableOffset(topicPartition: TopicPartition, highWatermark: Long): Long =
     activeFirstOffsets.get(topicPartition).fold(highWatermark)(math.min(highWatermark, _))
 
@@ -22,9 +22,9 @@ private[cascade] final case class DeliveryReadView private (
         .getOrElse((batch.producerId, batch.producerEpoch), Vector.empty)
         .find(_.ranges.exists(range =>
           range.topic == topicPartition.topic &&
-          range.partition == topicPartition.partition &&
-          batch.baseOffset >= range.firstOffset &&
-          batch.lastOffset <= range.lastOffset
+            range.partition == topicPartition.partition &&
+            batch.baseOffset >= range.firstOffset &&
+            batch.lastOffset <= range.lastOffset
         ))
         .exists(transaction => transaction.committed && transaction.offsetsApplied)
 

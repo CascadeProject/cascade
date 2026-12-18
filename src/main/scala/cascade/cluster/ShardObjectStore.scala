@@ -2,9 +2,10 @@ package cascade.cluster
 
 import cascade.protocol.ProtocolException
 import cascade.storage.AtomicFileLifecycle
+
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
-import java.nio.file.{AccessDeniedException, Files, LinkOption, Path, StandardOpenOption}
+import java.nio.file.*
 import java.util.concurrent.atomic.AtomicLong
 import scala.jdk.CollectionConverters.*
 
@@ -54,22 +55,6 @@ final class ShardObjectStore(objectDirectory: Path):
       ref
     }
 
-  def read(ref: ShardObjectRef): Array[Byte] =
-    val path = directory.resolve(ref.fileName)
-    if !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) then
-      throw ProtocolException(s"missing or unsafe shard object: ${ref.fileName}")
-    val channel = FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
-    try
-      if channel.size() != ref.length.toLong then throw ProtocolException(s"shard object length mismatch: ${ref.fileName}")
-      val buffer = ByteBuffer.allocate(ref.length)
-      while buffer.hasRemaining do
-        if channel.read(buffer) <= 0 then throw ProtocolException(s"incomplete shard object: ${ref.fileName}")
-      val bytes = buffer.array()
-      if ShardObjectRef.identify(ref.shard, bytes) != ref then
-        throw ProtocolException(s"shard object checksum mismatch: ${ref.fileName}")
-      bytes
-    finally channel.close()
-
   /** Only after a self-contained journal checkpoint has been forced and published. */
   def retain(references: Set[ShardObjectRef]): Unit =
     references.foreach(read)
@@ -86,6 +71,22 @@ final class ShardObjectStore(objectDirectory: Path):
       .filter(path => Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)).foreach(path => Files.deleteIfExists(path): Unit)
     finally paths.close()
     ShardObjectStore.forceDirectory(directory): Unit
+
+  def read(ref: ShardObjectRef): Array[Byte] =
+    val path = directory.resolve(ref.fileName)
+    if !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) then
+      throw ProtocolException(s"missing or unsafe shard object: ${ref.fileName}")
+    val channel = FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
+    try
+      if channel.size() != ref.length.toLong then throw ProtocolException(s"shard object length mismatch: ${ref.fileName}")
+      val buffer = ByteBuffer.allocate(ref.length)
+      while buffer.hasRemaining do
+        if channel.read(buffer) <= 0 then throw ProtocolException(s"incomplete shard object: ${ref.fileName}")
+      val bytes = buffer.array()
+      if ShardObjectRef.identify(ref.shard, bytes) != ref then
+        throw ProtocolException(s"shard object checksum mismatch: ${ref.fileName}")
+      bytes
+    finally channel.close()
 
   private def objectPaths(): Vector[Path] =
     val paths = Files.list(directory)

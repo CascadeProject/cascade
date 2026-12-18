@@ -6,10 +6,10 @@ import javax.net.ssl.SSLSocket
 final case class PeerTlsConnection(socket: SSLSocket, generation: Long)
 
 final class PeerTlsClient(
-    tls: TlsConfig,
-    peer: PeerSecurityConfig,
-    sharedContext: Option[ReloadableTlsContext] = None
-) extends AutoCloseable:
+                           tls: TlsConfig,
+                           peer: PeerSecurityConfig,
+                           sharedContext: Option[ReloadableTlsContext] = None
+                         ) extends AutoCloseable:
   require(peer.protocol == PeerSecurityProtocol.Ssl, "peer TLS client requires the SSL peer protocol")
   private val context = sharedContext.getOrElse(ReloadableTlsContext(tls))
   private val ownsContext = sharedContext.isEmpty

@@ -36,11 +36,11 @@ object TlsContextFactory:
       throw IllegalArgumentException(s"TLS store exceeds the $MaximumStoreBytes byte limit: $path")
     bytes
 
-private[security] final class TlsMaterial private (
-    config: TlsConfig,
-    keyStoreBytes: Array[Byte],
-    trustStoreBytes: Option[Array[Byte]]
-) extends AutoCloseable:
+private[security] final class TlsMaterial private(
+                                                   config: TlsConfig,
+                                                   keyStoreBytes: Array[Byte],
+                                                   trustStoreBytes: Option[Array[Byte]]
+                                                 ) extends AutoCloseable:
   val fingerprint: String =
     val digest = MessageDigest.getInstance("SHA-256")
     digest.update(0.toByte)
@@ -70,10 +70,6 @@ private[security] final class TlsMaterial private (
     context.init(keyManagers.getKeyManagers, trustManagers, null)
     context
 
-  override def close(): Unit =
-    Arrays.fill(keyStoreBytes, 0.toByte)
-    trustStoreBytes.foreach(bytes => Arrays.fill(bytes, 0.toByte))
-
   private def loadStore(path: Path, bytes: Array[Byte], password: String): KeyStore =
     val fileName = path.getFileName.toString.toLowerCase
     val storeType = if fileName.endsWith(".jks") then "JKS" else "PKCS12"
@@ -86,6 +82,10 @@ private[security] final class TlsMaterial private (
     finally
       input.close()
       Arrays.fill(passwordChars, '\u0000')
+
+  override def close(): Unit =
+    Arrays.fill(keyStoreBytes, 0.toByte)
+    trustStoreBytes.foreach(bytes => Arrays.fill(bytes, 0.toByte))
 
 private[security] object TlsMaterial:
   def apply(config: TlsConfig, keyStoreBytes: Array[Byte], trustStoreBytes: Option[Array[Byte]]): TlsMaterial =

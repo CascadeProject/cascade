@@ -8,10 +8,10 @@ final case class CoordinatorCertificateVoter(nodeId: Int, directoryId: VoterDire
 
 /** Self-contained proof that both sides of the decision-time membership accepted a decision vote. */
 final case class CoordinatorDecisionCertificate(
-    currentVoters: Vector[CoordinatorCertificateVoter],
-    nextVoters: Vector[CoordinatorCertificateVoter],
-    acknowledgedNodeIds: Vector[Int]
-):
+                                                 currentVoters: Vector[CoordinatorCertificateVoter],
+                                                 nextVoters: Vector[CoordinatorCertificateVoter],
+                                                 acknowledgedNodeIds: Vector[Int]
+                                               ):
   require(currentVoters.nonEmpty, "a decision certificate requires a voter set")
   require(unique(currentVoters), "current certificate voters must be unique")
   require(unique(nextVoters), "next certificate voters must be unique")
@@ -31,6 +31,7 @@ object CoordinatorDecisionCertificate:
   def from(membership: QuorumMembership, acknowledgedNodeIds: Set[Int]): CoordinatorDecisionCertificate =
     def voters(values: Vector[cascade.cluster.QuorumVoter]): Vector[CoordinatorCertificateVoter] =
       values.sortBy(_.id).map(voter => CoordinatorCertificateVoter(voter.id, voter.directoryId))
+
     CoordinatorDecisionCertificate(
       voters(membership.currentVoters),
       voters(membership.nextVoters),

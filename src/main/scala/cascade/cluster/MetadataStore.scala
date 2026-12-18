@@ -2,10 +2,10 @@ package cascade.cluster
 
 import cascade.protocol.{ByteCursor, ByteWriter, ProtocolException}
 import cascade.storage.AtomicFileLifecycle
+
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
-import java.nio.file.StandardOpenOption
-import java.nio.file.{Files, Path}
+import java.nio.file.{Files, Path, StandardOpenOption}
 import java.util.zip.CRC32C
 import scala.util.control.NonFatal
 
@@ -26,6 +26,7 @@ object MetadataStore:
 
 /** Forced atomic journal of full checkpoints and exact-base coordinator deltas. */
 final class MetadataStore(path: Path, compactionBytes: Long = Long.MaxValue) extends AutoCloseable:
+
   import MetadataStore.MaximumImageBytes
 
   require(compactionBytes >= 1024L, "metadata compaction threshold must be at least 1 KiB")
@@ -38,12 +39,6 @@ final class MetadataStore(path: Path, compactionBytes: Long = Long.MaxValue) ext
   private var checkpointBytes = 0L
   private var checkpointObjectBytes = 0L
   private var shardObjects = Option.empty[ShardObjectStore]
-  private def objects: ShardObjectStore = shardObjects match
-    case Some(value) => value
-    case None =>
-      val value = ShardObjectStore(ShardObjectStore.pathFor(path))
-      shardObjects = Some(value)
-      value
   private var statistics = MetadataJournalSnapshot.Empty
   private var current =
     try recover()
@@ -53,6 +48,7 @@ final class MetadataStore(path: Path, compactionBytes: Long = Long.MaxValue) ext
         throw error
 
   def metadata: ClusterMetadata = synchronized(current)
+
   def isHealthy: Boolean = !closed && failure == null
 
   def commit(next: ClusterMetadata): Unit = synchronized {
@@ -78,6 +74,60 @@ final class MetadataStore(path: Path, compactionBytes: Long = Long.MaxValue) ext
         failure = error
         throw error
   }
+
+  private def ensureOpen(): Unit =
+    if closed then throw IllegalStateException("metadata store is closed")
+    if failure != null then throw IllegalStateException("metadata store failed; restart and recover before writing", failure)
+
+  private def writeFully(buffer: ByteBuffer, start: Long): Unit =
+    var position = start
+    while buffer.hasRemaining do
+      val written = channel.write(buffer, position)
+      if written <= 0 then throw ProtocolException("metadata journal made no append progress")
+      position += written
+
+  private def compactCurrent(): Unit =
+    val prepared = Option.when(ShardMetadataRecord.enabled(current))(ShardMetadataRecord.checkpoint(current, objects))
+    val frame = encodeFrame(prepared.map(_.bytes).getOrElse(MetadataCodec.encode(current)))
+    val temporary = path.resolveSibling(path.getFileName.toString + ".cleaned")
+    Files.deleteIfExists(temporary): Unit
+    val output = FileChannel.open(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+    try
+      writeFully(output, ByteBuffer.wrap(frame), 0L)
+      output.force(true)
+    finally output.close()
+    channel.force(false)
+    channel.close()
+    AtomicFileLifecycle.replace(temporary, path)
+    channel = openChannel()
+    val checkpointEntryForced = ShardObjectStore.forceDirectory(path.toAbsolutePath.getParent)
+    appendPosition = frame.length
+    checkpointBytes = frame.length
+    statistics = statistics.copy(checkpointBytes = statistics.checkpointBytes + frame.length)
+    // Without a durable rename, old journal frames might return after host power loss.
+    // Retain their objects on filesystems where directory forcing is unavailable.
+    if checkpointEntryForced then prepared.foreach(value => objects.retain(value.references))
+    checkpointObjectBytes = shardObjects.map(_.snapshot.liveBytes).getOrElse(0L)
+
+  private def writeFully(target: FileChannel, buffer: ByteBuffer, start: Long): Unit =
+    var position = start
+    while buffer.hasRemaining do
+      val written = target.write(buffer, position)
+      if written <= 0 then throw ProtocolException("metadata compaction made no write progress")
+      position += written
+
+  private def encodeFrame(payload: Array[Byte]): Array[Byte] =
+    MetadataStore.validateImageLength(payload.length)
+    val checksum = CRC32C()
+    checksum.update(payload, 0, payload.length)
+    ByteWriter(payload.length + 8)
+      .writeInt(payload.length)
+      .writeBytes(payload)
+      .writeInt(checksum.getValue.toInt)
+      .result()
+
+  private def openChannel(): FileChannel =
+    FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE)
 
   def journalSize: Long = synchronized(channel.size())
 
@@ -134,23 +184,12 @@ final class MetadataStore(path: Path, compactionBytes: Long = Long.MaxValue) ext
     appendPosition = position
     latest
 
-  private def ensureOpen(): Unit =
-    if closed then throw IllegalStateException("metadata store is closed")
-    if failure != null then throw IllegalStateException("metadata store failed; restart and recover before writing", failure)
-
-  private def writeFully(buffer: ByteBuffer, start: Long): Unit =
-    var position = start
-    while buffer.hasRemaining do
-      val written = channel.write(buffer, position)
-      if written <= 0 then throw ProtocolException("metadata journal made no append progress")
-      position += written
-
-  private def writeFully(target: FileChannel, buffer: ByteBuffer, start: Long): Unit =
-    var position = start
-    while buffer.hasRemaining do
-      val written = target.write(buffer, position)
-      if written <= 0 then throw ProtocolException("metadata compaction made no write progress")
-      position += written
+  private def objects: ShardObjectStore = shardObjects match
+    case Some(value) => value
+    case None =>
+      val value = ShardObjectStore(ShardObjectStore.pathFor(path))
+      shardObjects = Some(value)
+      value
 
   private def readFully(buffer: ByteBuffer, start: Long): Unit =
     var position = start
@@ -159,39 +198,3 @@ final class MetadataStore(path: Path, compactionBytes: Long = Long.MaxValue) ext
       if read < 0 then throw ProtocolException("unexpected end of metadata journal")
       if read == 0 then throw ProtocolException("metadata journal made no read progress")
       position += read
-
-  private def compactCurrent(): Unit =
-    val prepared = Option.when(ShardMetadataRecord.enabled(current))(ShardMetadataRecord.checkpoint(current, objects))
-    val frame = encodeFrame(prepared.map(_.bytes).getOrElse(MetadataCodec.encode(current)))
-    val temporary = path.resolveSibling(path.getFileName.toString + ".cleaned")
-    Files.deleteIfExists(temporary): Unit
-    val output = FileChannel.open(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
-    try
-      writeFully(output, ByteBuffer.wrap(frame), 0L)
-      output.force(true)
-    finally output.close()
-    channel.force(false)
-    channel.close()
-    AtomicFileLifecycle.replace(temporary, path)
-    channel = openChannel()
-    val checkpointEntryForced = ShardObjectStore.forceDirectory(path.toAbsolutePath.getParent)
-    appendPosition = frame.length
-    checkpointBytes = frame.length
-    statistics = statistics.copy(checkpointBytes = statistics.checkpointBytes + frame.length)
-    // Without a durable rename, old journal frames might return after host power loss.
-    // Retain their objects on filesystems where directory forcing is unavailable.
-    if checkpointEntryForced then prepared.foreach(value => objects.retain(value.references))
-    checkpointObjectBytes = shardObjects.map(_.snapshot.liveBytes).getOrElse(0L)
-
-  private def encodeFrame(payload: Array[Byte]): Array[Byte] =
-    MetadataStore.validateImageLength(payload.length)
-    val checksum = CRC32C()
-    checksum.update(payload, 0, payload.length)
-    ByteWriter(payload.length + 8)
-      .writeInt(payload.length)
-      .writeBytes(payload)
-      .writeInt(checksum.getValue.toInt)
-      .result()
-
-  private def openChannel(): FileChannel =
-    FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE)

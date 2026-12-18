@@ -1,10 +1,10 @@
 package cascade.group
 
 /** Immutable, atomically replaceable view containing only acknowledged offsets. */
-private[cascade] final case class OffsetReadView private (
-    byKey: Map[GroupOffsetKey, CommittedOffset],
-    byGroup: Map[String, Vector[(GroupOffsetKey, CommittedOffset)]]
-):
+private[cascade] final case class OffsetReadView private(
+                                                          byKey: Map[GroupOffsetKey, CommittedOffset],
+                                                          byGroup: Map[String, Vector[(GroupOffsetKey, CommittedOffset)]]
+                                                        ):
   lazy val entries: Vector[OffsetCommitValue] = byKey.iterator
     .map { case (key, value) => OffsetCommitValue(key, value) }
     .toVector
@@ -16,9 +16,9 @@ private[cascade] final case class OffsetReadView private (
     byGroup.getOrElse(groupId, Vector.empty)
 
   def updated(
-      values: IterableOnce[OffsetCommitValue],
-      removals: IterableOnce[GroupOffsetKey] = Iterable.empty
-  ): OffsetReadView =
+               values: IterableOnce[OffsetCommitValue],
+               removals: IterableOnce[GroupOffsetKey] = Iterable.empty
+             ): OffsetReadView =
     val updates = values.iterator.map(value => value.key -> value.value).toMap
     val removed = removals.iterator.toSet -- updates.keySet
     if updates.isEmpty && removed.isEmpty then this

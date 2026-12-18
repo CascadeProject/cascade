@@ -4,6 +4,25 @@ import java.nio.file.{Files, Path}
 import scala.jdk.CollectionConverters.*
 
 object ClusterSnapshotRepository:
+  /** Deletes only fully verified generations that have the requested number of newer verified replacements. */
+  def prune(repositoryDirectory: Path, retain: Int): Vector[Path] =
+    require(retain >= 1, "cluster snapshot retention must keep at least one verified generation")
+    val repository = repositoryDirectory.toAbsolutePath.normalize()
+    require(Files.isDirectory(repository) && !Files.isSymbolicLink(repository), s"snapshot repository is not a safe directory: $repository")
+    val children = Files.list(repository)
+    val candidates = try
+      children.iterator().asScala.filter { path =>
+        Files.isDirectory(path) && !Files.isSymbolicLink(path) &&
+          Files.exists(path.resolve(ClusterSnapshotManifestCodec.FileName))
+      }.toVector
+    finally children.close()
+    val verified = candidates.map(path => path -> verify(path)).sortBy { case (_, result) =>
+      (result.manifest.createdAt, result.manifest.identity.snapshotId.toString)
+    }.reverse
+    val removable = verified.drop(retain).map(_._1)
+    removable.foreach(path => deleteGeneration(repository, path))
+    removable
+
   def verify(snapshotDirectory: Path): ClusterSnapshotVerification =
     val root = snapshotDirectory.toAbsolutePath.normalize()
     require(Files.isDirectory(root) && !Files.isSymbolicLink(root), s"cluster snapshot is not a safe directory: $root")
@@ -28,25 +47,6 @@ object ClusterSnapshotRepository:
       totalBytes = Math.addExact(totalBytes, verified.totalBytes)
     }
     ClusterSnapshotVerification(manifest, totalBytes)
-
-  /** Deletes only fully verified generations that have the requested number of newer verified replacements. */
-  def prune(repositoryDirectory: Path, retain: Int): Vector[Path] =
-    require(retain >= 1, "cluster snapshot retention must keep at least one verified generation")
-    val repository = repositoryDirectory.toAbsolutePath.normalize()
-    require(Files.isDirectory(repository) && !Files.isSymbolicLink(repository), s"snapshot repository is not a safe directory: $repository")
-    val children = Files.list(repository)
-    val candidates = try
-      children.iterator().asScala.filter { path =>
-        Files.isDirectory(path) && !Files.isSymbolicLink(path) &&
-          Files.exists(path.resolve(ClusterSnapshotManifestCodec.FileName))
-      }.toVector
-    finally children.close()
-    val verified = candidates.map(path => path -> verify(path)).sortBy { case (_, result) =>
-      (result.manifest.createdAt, result.manifest.identity.snapshotId.toString)
-    }.reverse
-    val removable = verified.drop(retain).map(_._1)
-    removable.foreach(path => deleteGeneration(repository, path))
-    removable
 
   private def deleteGeneration(repository: Path, generation: Path): Unit =
     val target = generation.toAbsolutePath.normalize()

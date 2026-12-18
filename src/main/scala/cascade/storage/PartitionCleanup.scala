@@ -4,10 +4,10 @@ import cascade.protocol.ProtocolException
 
 /** A deterministic lifecycle decision that every replica can apply independently. */
 final case class PartitionCleanupPlan(
-    deleteBeforeOffset: Long,
-    compactBeforeOffset: Long,
-    tombstoneCutoffMillis: Long
-):
+                                       deleteBeforeOffset: Long,
+                                       compactBeforeOffset: Long,
+                                       tombstoneCutoffMillis: Long
+                                     ):
   require(deleteBeforeOffset >= 0L, "cleanup delete offset must be non-negative")
   require(compactBeforeOffset >= deleteBeforeOffset, "compaction boundary cannot precede deletion")
 
@@ -16,10 +16,10 @@ final case class PartitionCleanupPlan(
 
 /** A leader-epoch-fenced cleanup plan. Generation is monotonic within one leader epoch. */
 final case class PartitionCleanupDecision(
-    leaderEpoch: Int,
-    generation: Long,
-    plan: PartitionCleanupPlan
-):
+                                           leaderEpoch: Int,
+                                           generation: Long,
+                                           plan: PartitionCleanupPlan
+                                         ):
   require(leaderEpoch >= 0, "cleanup leader epoch must be non-negative")
   require(generation > 0L, "cleanup generation must be positive")
 
@@ -27,10 +27,10 @@ final case class PartitionCleanupDecision(
     leaderEpoch > other.leaderEpoch || leaderEpoch == other.leaderEpoch && generation > other.generation
 
 private[storage] final case class PartitionCleanupState(
-    prepared: Option[PartitionCleanupDecision],
-    committed: Option[PartitionCleanupDecision],
-    applied: Option[PartitionCleanupDecision]
-):
+                                                         prepared: Option[PartitionCleanupDecision],
+                                                         committed: Option[PartitionCleanupDecision],
+                                                         applied: Option[PartitionCleanupDecision]
+                                                       ):
   validate()
 
   def nextGeneration(leaderEpoch: Int): Long =
@@ -78,19 +78,19 @@ private[storage] object PartitionCleanupState:
 
 private[cascade] trait PartitionCleanupCoordinator:
   def run(
-      topic: String,
-      partition: Int,
-      log: PartitionLog,
-      nowMillis: Long,
-      retentionFloor: Long
-  ): Unit
+           topic: String,
+           partition: Int,
+           log: PartitionLog,
+           nowMillis: Long,
+           retentionFloor: Long
+         ): Unit
 
 private[cascade] object LocalPartitionCleanupCoordinator extends PartitionCleanupCoordinator:
   override def run(
-      topic: String,
-      partition: Int,
-      log: PartitionLog,
-      nowMillis: Long,
-      retentionFloor: Long
-  ): Unit =
+                    topic: String,
+                    partition: Int,
+                    log: PartitionLog,
+                    nowMillis: Long,
+                    retentionFloor: Long
+                  ): Unit =
     log.runLifecycle(nowMillis, retentionFloor): Unit

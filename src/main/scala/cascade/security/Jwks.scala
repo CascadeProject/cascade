@@ -5,21 +5,21 @@ import java.math.BigInteger
 import java.net.URI
 import java.net.http.{HttpClient, HttpRequest, HttpResponse}
 import java.nio.file.{Files, Path}
+import java.security.spec.*
 import java.security.{AlgorithmParameters, KeyFactory, PublicKey}
-import java.security.spec.{ECGenParameterSpec, ECParameterSpec, ECPoint, ECPublicKeySpec, RSAPublicKeySpec, X509EncodedKeySpec}
 import java.time.Duration
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.{Executors, ScheduledExecutorService, TimeUnit}
-import java.util.concurrent.atomic.{AtomicReference}
 import scala.util.control.NonFatal
 
 private[security] final case class JwtVerificationKey(
-    keyId: String,
-    algorithms: Set[JwtAlgorithm],
-    publicKey: PublicKey
-)
+                                                       keyId: String,
+                                                       algorithms: Set[JwtAlgorithm],
+                                                       publicKey: PublicKey
+                                                     )
 
-private[security] final class JwtKeySet private (keys: Map[String, JwtVerificationKey]):
+private[security] final class JwtKeySet private(keys: Map[String, JwtVerificationKey]):
   def resolve(keyId: String, algorithm: JwtAlgorithm): Option[PublicKey] =
     keys.get(keyId).filter(_.algorithms.contains(algorithm)).map(_.publicKey)
 
@@ -36,7 +36,7 @@ private[security] object JwtKeySet:
     val root = objectFields(StrictJson.parse(bytes, MaximumDocumentBytes), "JWKS root")
     val values = root.get("keys") match
       case Some(JsonValue.ArrayValue(entries)) => entries
-      case _                                   => invalid("JWKS keys array is missing")
+      case _ => invalid("JWKS keys array is missing")
     if values.isEmpty || values.size > MaximumKeys then invalid("JWKS key count is outside policy")
     val parsed = values.flatMap(parseKey)
     if parsed.isEmpty then invalid("JWKS contains no usable signing keys")
@@ -48,9 +48,9 @@ private[security] object JwtKeySet:
     val fields = objectFields(value, "JWK")
     string(fields, "kty") match
       case Some("RSA") => parseRsa(fields)
-      case Some("EC")  => parseEc(fields)
+      case Some("EC") => parseEc(fields)
       case Some("OKP") => parseOkp(fields)
-      case _           => None
+      case _ => None
 
   private def parseRsa(fields: Map[String, JsonValue]): Option[JwtVerificationKey] =
     metadata(fields, "RSA") match
@@ -74,10 +74,10 @@ private[security] object JwtKeySet:
       case Some("P-256") => Some(("secp256r1", JwtAlgorithm.Es256, 32))
       case Some("P-384") => Some(("secp384r1", JwtAlgorithm.Es384, 48))
       case Some("P-521") => Some(("secp521r1", JwtAlgorithm.Es512, 66))
-      case _             => None
+      case _ => None
     (metadata(fields, "EC"), curve) match
       case (Some((keyId, algorithm)), Some((curveName, expectedAlgorithm, coordinateBytes)))
-          if algorithm.forall(_ == expectedAlgorithm) =>
+        if algorithm.forall(_ == expectedAlgorithm) =>
         val x = fixedUnsigned(string(fields, "x").getOrElse(invalid("EC x coordinate is missing")), coordinateBytes)
         val y = fixedUnsigned(string(fields, "y").getOrElse(invalid("EC y coordinate is missing")), coordinateBytes)
         val publicKey =
@@ -111,7 +111,7 @@ private[security] object JwtKeySet:
       case Some(JsonValue.ArrayValue(values)) =>
         Some(values.map {
           case JsonValue.StringValue(operation) => operation
-          case _                                => invalid("JWK key operations are invalid")
+          case _ => invalid("JWK key operations are invalid")
         }.toSet)
       case _ => invalid("JWK key operations are invalid")
     if use.exists(_ != "sig") || operations.exists(!_.contains("verify")) then return None
@@ -119,7 +119,7 @@ private[security] object JwtKeySet:
       case None => None
       case Some(name) => JwtAlgorithm.Supported.find(_.jwtName == name) match
         case Some(value) => Some(value)
-        case None        => return None
+        case None => return None
     Some(keyId -> algorithm)
 
   private def unsignedInteger(value: String): BigInteger =
@@ -141,12 +141,12 @@ private[security] object JwtKeySet:
 
   private def objectFields(value: JsonValue, name: String): Map[String, JsonValue] = value match
     case JsonValue.ObjectValue(fields) => fields
-    case _                             => invalid(s"$name must be an object")
+    case _ => invalid(s"$name must be an object")
 
   private def string(fields: Map[String, JsonValue], name: String): Option[String] = fields.get(name) match
-    case None                          => None
+    case None => None
     case Some(JsonValue.StringValue(value)) => Some(value)
-    case _                             => invalid(s"JWK $name must be a string")
+    case _ => invalid(s"JWK $name must be a string")
 
   private def isBase64Url(character: Char): Boolean =
     character >= 'A' && character <= 'Z' || character >= 'a' && character <= 'z' ||
@@ -155,7 +155,9 @@ private[security] object JwtKeySet:
   private def invalid(message: String): Nothing = throw IllegalArgumentException(message)
 
 private[security] sealed trait JwksFetch
+
 private[security] final case class JwksLoaded(bytes: Array[Byte], entityTag: Option[String]) extends JwksFetch
+
 private[security] case object JwksNotModified extends JwksFetch
 
 private[security] final class JwksSource(uri: URI, timeoutMillis: Int, client: Option[HttpClient] = None):
@@ -174,7 +176,7 @@ private[security] final class JwksSource(uri: URI, timeoutMillis: Int, client: O
         throw IllegalArgumentException("JWKS file size is outside policy")
       JwksLoaded(Files.readAllBytes(path), None)
     case Some("https") => fetchHttps(entityTag)
-    case _             => throw IllegalArgumentException("JWKS URI must use file or https")
+    case _ => throw IllegalArgumentException("JWKS URI must use file or https")
 
   private def fetchHttps(entityTag: Option[String]): JwksFetch =
     val builder = HttpRequest.newBuilder(uri)
@@ -236,12 +238,6 @@ final class ReloadableJwks(config: OAuthConfig) extends AutoCloseable:
     if config.jwksRefreshMillis == 0L then reloadNow(): Unit
     keys.get().resolve(keyId, algorithm)
 
-  def keyIds: Set[String] = keys.get().keyIds
-
-  def lastReloadError: Option[String] =
-    if config.jwksRefreshMillis == 0L then reloadNow(): Unit
-    reloadError.get()
-
   def reloadNow(): Boolean = synchronized {
     try
       source.fetch(entityTag.get()) match
@@ -257,6 +253,12 @@ final class ReloadableJwks(config: OAuthConfig) extends AutoCloseable:
         reloadError.set(Some(Option(error.getMessage).getOrElse(error.getClass.getSimpleName)))
         false
   }
+
+  def keyIds: Set[String] = keys.get().keyIds
+
+  def lastReloadError: Option[String] =
+    if config.jwksRefreshMillis == 0L then reloadNow(): Unit
+    reloadError.get()
 
   override def close(): Unit = scheduler.foreach(_.shutdownNow(): Unit)
 

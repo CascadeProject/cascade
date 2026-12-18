@@ -1,9 +1,9 @@
 package cascade.operations
 
 final case class HealthPolicy(
-    maxPendingFlushBytes: Long,
-    minimumUsableDiskBytes: Long
-):
+                               maxPendingFlushBytes: Long,
+                               minimumUsableDiskBytes: Long
+                             ):
   require(maxPendingFlushBytes >= 0L, "maximum pending flush bytes cannot be negative")
   require(minimumUsableDiskBytes >= 0L, "minimum usable disk bytes cannot be negative")
 
@@ -14,13 +14,13 @@ final case class BrokerHealth(live: Boolean, ready: Boolean, checks: Vector[Heal
 
 object BrokerHealth:
   def evaluate(
-      snapshot: BrokerMetricsSnapshot,
-      policy: HealthPolicy,
-      structuredLogFailure: Option[String],
-      peerIdentityFailure: Option[String] = None,
-      credentialFailure: Option[String] = None,
-      tlsMaterialFailure: Option[String] = None
-  ): BrokerHealth =
+                snapshot: BrokerMetricsSnapshot,
+                policy: HealthPolicy,
+                structuredLogFailure: Option[String],
+                peerIdentityFailure: Option[String] = None,
+                credentialFailure: Option[String] = None,
+                tlsMaterialFailure: Option[String] = None
+              ): BrokerHealth =
     val checks = Vector(
       HealthCheck("broker_running", snapshot.running, if snapshot.running then "running" else "stopped"),
       HealthCheck("broker_unfenced", !snapshot.brokerFenced, if snapshot.brokerFenced then "fenced" else "unfenced"),

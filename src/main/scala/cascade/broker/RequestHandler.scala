@@ -1,51 +1,32 @@
 package cascade.broker
 
+import cascade.backup.ClusterSnapshotParticipant
 import cascade.cluster.*
 import cascade.coordinator.CoordinatorKey
 import cascade.delivery.*
 import cascade.group.*
+import cascade.operations.{AuthenticationMetrics, PeerSecurityMetrics}
 import cascade.protocol.*
 import cascade.protocol.handler.*
 import cascade.security.*
-import cascade.operations.{AuthenticationMetrics, PeerSecurityMetrics}
 import cascade.storage.TopicRegistry
-import cascade.backup.ClusterSnapshotParticipant
+
 import java.nio.ByteBuffer
 import java.nio.charset.{CodingErrorAction, StandardCharsets}
 import java.util.Arrays
 
 final class RequestHandler(
-    config: BrokerConfig,
-    registry: TopicRegistry,
-    groupCoordinator: GroupCoordinator,
-    clusterManager: ClusterManager,
-    replicationManager: ReplicationManager,
-    deliveryCoordinator: DeliveryCoordinator,
-    advertisedPort: Int,
-    snapshotParticipant: ClusterSnapshotParticipant,
-    peerSecurityMetrics: PeerSecurityMetrics = PeerSecurityMetrics(),
-    authenticationMetrics: AuthenticationMetrics = AuthenticationMetrics()
-) extends AutoCloseable:
-  private val credentials = config.security.authentication.credentialsFile.map { path =>
-    ReloadableCredentials(path, config.security.authentication.reloadIntervalMillis)
-  }
-  private val scramCredentials = config.security.authentication.scramCredentialsFile.map { path =>
-    ReloadableScramCredentials(path, config.security.authentication.reloadIntervalMillis)
-  }
-  private val oauthJwks = Option.when(config.security.authentication.mechanisms.exists(_.oauth)) {
-    ReloadableJwks(config.security.authentication.oauth)
-  }
-  private val oauthValidator = oauthJwks.map(JwtValidator(config.security.authentication.oauth, _))
-  private val oauthAuthenticator = oauthValidator.map(OAuthBearerAuthenticator(config.security.authentication.oauth, _))
-  private val authorizer = config.security.authorization.aclFile.map { path =>
-    ReloadableAuthorizer(path, config.security.authorization.superUsers, config.security.authorization.reloadIntervalMillis)
-  }
-  private val peerAuthenticator = PeerAuthenticator(config.security.peer)
-  private val audit = config.security.audit.path.map(path => AuditLog.open(path, config.security.audit.forceEachEvent))
-  private val offsetBatcher = Option.when(clusterManager.isEnabled) {
-    OffsetCommitBatcher(config.offsetBatch, groupCoordinator.commitOffsetBatch, isGroupCoordinatorFor)
-  }
-
+                            config: BrokerConfig,
+                            registry: TopicRegistry,
+                            groupCoordinator: GroupCoordinator,
+                            clusterManager: ClusterManager,
+                            replicationManager: ReplicationManager,
+                            deliveryCoordinator: DeliveryCoordinator,
+                            advertisedPort: Int,
+                            snapshotParticipant: ClusterSnapshotParticipant,
+                            peerSecurityMetrics: PeerSecurityMetrics = PeerSecurityMetrics(),
+                            authenticationMetrics: AuthenticationMetrics = AuthenticationMetrics()
+                          ) extends AutoCloseable:
   private lazy val handlerRegistry = ApiHandlerRegistry(Vector(
     MetadataApiHandler(Map(
       ApiKey.ApiVersions -> ((header, body, _) => apiVersions(header.apiVersion, body)),
@@ -100,6 +81,25 @@ final class RequestHandler(
       ApiKey.ListOffsets -> ((_, body, session) => listOffsets(body, session))
     ))
   ))
+  private val credentials = config.security.authentication.credentialsFile.map { path =>
+    ReloadableCredentials(path, config.security.authentication.reloadIntervalMillis)
+  }
+  private val scramCredentials = config.security.authentication.scramCredentialsFile.map { path =>
+    ReloadableScramCredentials(path, config.security.authentication.reloadIntervalMillis)
+  }
+  private val oauthJwks = Option.when(config.security.authentication.mechanisms.exists(_.oauth)) {
+    ReloadableJwks(config.security.authentication.oauth)
+  }
+  private val oauthValidator = oauthJwks.map(JwtValidator(config.security.authentication.oauth, _))
+  private val oauthAuthenticator = oauthValidator.map(OAuthBearerAuthenticator(config.security.authentication.oauth, _))
+  private val authorizer = config.security.authorization.aclFile.map { path =>
+    ReloadableAuthorizer(path, config.security.authorization.superUsers, config.security.authorization.reloadIntervalMillis)
+  }
+  private val peerAuthenticator = PeerAuthenticator(config.security.peer)
+  private val audit = config.security.audit.path.map(path => AuditLog.open(path, config.security.audit.forceEachEvent))
+  private val offsetBatcher = Option.when(clusterManager.isEnabled) {
+    OffsetCommitBatcher(config.offsetBatch, groupCoordinator.commitOffsetBatch, isGroupCoordinatorFor)
+  }
 
   def auditTransport(session: ConnectionSession): Unit =
     if session.secure then
@@ -149,9 +149,9 @@ final class RequestHandler(
       requireAuthorized(session, AclOperation.ClusterAction, ResourceType.Cluster, "cascade")
       val response = header.apiKey match
         case InternalApi.ReplicaAppend | InternalApi.ReplicaCommit | InternalApi.ReplicaCatchUp |
-            InternalApi.ReplicaReset | InternalApi.ReplicaRecoveryComplete | InternalApi.ReplicaRecoveryState |
-            InternalApi.ReplicaRecoveryProbe | InternalApi.ReplicaTruncate | InternalApi.ReplicaCleanupPrepare |
-            InternalApi.ReplicaCleanupCommit =>
+             InternalApi.ReplicaReset | InternalApi.ReplicaRecoveryComplete | InternalApi.ReplicaRecoveryState |
+             InternalApi.ReplicaRecoveryProbe | InternalApi.ReplicaTruncate | InternalApi.ReplicaCleanupPrepare |
+             InternalApi.ReplicaCleanupCommit =>
           replicationManager.handleInternal(header.apiKey, body)
         case InternalApi.SnapshotPrepare | InternalApi.SnapshotCapture | InternalApi.SnapshotRelease =>
           snapshotParticipant.handle(header.apiKey, body)
@@ -163,7 +163,7 @@ final class RequestHandler(
       throw ProtocolException(s"unsupported API ${header.apiKey} version ${header.apiVersion}")
 
     if config.security.protocol.sasl && !session.authenticated &&
-        header.apiKey != ApiKey.ApiVersions && header.apiKey != ApiKey.SaslHandshake && header.apiKey != ApiKey.SaslAuthenticate
+      header.apiKey != ApiKey.ApiVersions && header.apiKey != ApiKey.SaslHandshake && header.apiKey != ApiKey.SaslAuthenticate
     then throw ProtocolException("Kafka request received before SASL authentication")
     authorizeControlRequest(header.apiKey, frame, session)
 
@@ -275,7 +275,7 @@ final class RequestHandler(
     }.map(_._1)
     authenticated match
       case Some(principal) => authenticationSuccess(session, principal, Array.emptyByteArray)
-      case None            => authenticationFailure(session, Array.emptyByteArray)
+      case None => authenticationFailure(session, Array.emptyByteArray)
 
   private def authenticateScram(token: Array[Byte], session: ConnectionSession): Option[Array[Byte]] =
     session.evaluateScram(token) match
@@ -299,22 +299,22 @@ final class RequestHandler(
       case None => authenticationFailure(session, Array.emptyByteArray)
 
   private def authenticationSuccess(
-      session: ConnectionSession,
-      principal: String,
-      authenticationBytes: Array[Byte],
-      expiresAtEpochMillis: Long = Long.MaxValue,
-      reportedSessionLifetimeMillis: Long = config.security.authentication.sessionLifetimeMillis,
-      roles: Set[String] = Set.empty
-  ): Option[Array[Byte]] =
+                                     session: ConnectionSession,
+                                     principal: String,
+                                     authenticationBytes: Array[Byte],
+                                     expiresAtEpochMillis: Long = Long.MaxValue,
+                                     reportedSessionLifetimeMillis: Long = config.security.authentication.sessionLifetimeMillis,
+                                     roles: Set[String] = Set.empty
+                                   ): Option[Array[Byte]] =
     session.authenticate(principal, expiresAtEpochMillis, roles)
     authenticationMetrics.recordSuccess(session.mechanism)
     recordAudit("authentication", session, "allowed", mechanism = session.mechanism)
     authenticationResponse(Errors.None, None, authenticationBytes, reportedSessionLifetimeMillis)
 
   private def authenticationFailure(
-      session: ConnectionSession,
-      authenticationBytes: Array[Byte]
-  ): Option[Array[Byte]] =
+                                     session: ConnectionSession,
+                                     authenticationBytes: Array[Byte]
+                                   ): Option[Array[Byte]] =
     val mechanism = session.mechanism
     authenticationMetrics.recordFailure(mechanism)
     session.rejectAuthentication()
@@ -322,11 +322,11 @@ final class RequestHandler(
     authenticationResponse(Errors.SaslAuthenticationFailed, Some("authentication failed"), authenticationBytes)
 
   private def authenticationResponse(
-      error: Short,
-      message: Option[String],
-      authenticationBytes: Array[Byte],
-      sessionLifetimeMillis: Long = config.security.authentication.sessionLifetimeMillis
-  ): Option[Array[Byte]] =
+                                      error: Short,
+                                      message: Option[String],
+                                      authenticationBytes: Array[Byte],
+                                      sessionLifetimeMillis: Long = config.security.authentication.sessionLifetimeMillis
+                                    ): Option[Array[Byte]] =
     Some(
       ByteWriter()
         .writeShort(error)
@@ -587,10 +587,10 @@ final class RequestHandler(
     Some(writer.result())
 
   private def consumerGroupHeartbeat(
-      header: RequestHeader,
-      cursor: ByteCursor,
-      session: ConnectionSession
-  ): Option[Array[Byte]] =
+                                      header: RequestHeader,
+                                      cursor: ByteCursor,
+                                      session: ConnectionSession
+                                    ): Option[Array[Byte]] =
     val groupId = cursor.readCompactString()
     val memberId = cursor.readCompactString()
     val memberEpoch = cursor.readInt()
@@ -651,17 +651,21 @@ final class RequestHandler(
     writer.writeEmptyTaggedFields()
     Some(writer.result())
 
+  private def isGroupCoordinatorFor(key: String): Boolean =
+    !clusterManager.isEnabled || clusterManager.ownsCoordinator(CoordinatorKey.group(key))
+
   private def consumerGroupDescribe(
-      version: Short,
-      cursor: ByteCursor,
-      session: ConnectionSession
-  ): Option[Array[Byte]] =
+                                     version: Short,
+                                     cursor: ByteCursor,
+                                     session: ConnectionSession
+                                   ): Option[Array[Byte]] =
     val groupIds = cursor.readCompactArray(cursor.readCompactString())
     val includeAuthorizedOperations = cursor.readBoolean()
     cursor.skipTaggedFields()
     cursor.ensureFullyRead()
 
     val writer = ByteWriter().writeInt(0)
+
     def writeAssignment(values: Vector[ConsumerTopicPartitions]): Unit =
       writer.writeCompactArray(values) { topic =>
         writer.writeUuid(topic.topicId.mostSignificantBits, topic.topicId.leastSignificantBits)
@@ -711,10 +715,10 @@ final class RequestHandler(
   private def offsetCommit(version: Short, cursor: ByteCursor, session: ConnectionSession): Option[Array[Byte]] =
     final case class RequestedPartition(index: Int, value: Option[OffsetCommitValue], errorCode: Short)
     final case class RequestedTopic(
-        name: Option[String],
-        topicId: Option[ConsumerTopicId],
-        partitions: Vector[RequestedPartition]
-    )
+                                     name: Option[String],
+                                     topicId: Option[ConsumerTopicId],
+                                     partitions: Vector[RequestedPartition]
+                                   )
     val flexible = version >= 8
     val groupId = if flexible then cursor.readCompactString() else cursor.readString()
     val generationId = cursor.readInt()
@@ -793,18 +797,26 @@ final class RequestHandler(
       }
     Some(writer.result())
 
+  private def partitionExists(topic: String, partition: Int): Boolean =
+    if clusterManager.isEnabled then clusterManager.partition(topic, partition).nonEmpty
+    else registry.partition(topic, partition).nonEmpty
+
+  private def topicNameForId(topicId: ConsumerTopicId): Option[String] =
+    if topicId == ConsumerTopicId(0L, 0L) then None
+    else clusterManager.topicNames.find(name => ConsumerTopicId.forName(name) == topicId)
+
   private def offsetFetch(version: Short, cursor: ByteCursor, session: ConnectionSession): Option[Array[Byte]] =
     final case class RequestedTopic(name: Option[String], topicId: Option[ConsumerTopicId], partitions: Vector[Int])
     final case class RequestedGroup(
-        groupId: String,
-        memberId: Option[String],
-        memberEpoch: Int,
-        topics: Option[Vector[RequestedTopic]]
-    )
+                                     groupId: String,
+                                     memberId: Option[String],
+                                     memberEpoch: Int,
+                                     topics: Option[Vector[RequestedTopic]]
+                                   )
     final case class FetchedTopic(
-        requested: RequestedTopic,
-        partitions: Vector[(Int, Option[CommittedOffset], Short)]
-    )
+                                   requested: RequestedTopic,
+                                   partitions: Vector[(Int, Option[CommittedOffset], Short)]
+                                 )
 
     def readCompactTopics(useTopicIds: Boolean): Option[Vector[RequestedTopic]] =
       cursor.readCompactNullableArray {
@@ -877,6 +889,7 @@ final class RequestHandler(
     }
 
     val writer = ByteWriter().writeInt(0)
+
     def writePartition(partition: Int, committed: Option[CommittedOffset], error: Short, flexible: Boolean): Unit =
       writer.writeInt(partition)
       writer.writeLong(committed.map(_.offset).getOrElse(-1L))
@@ -1058,10 +1071,6 @@ final class RequestHandler(
     writer.writeEmptyTaggedFields()
     writer.result()
 
-  private def topicNameForId(topicId: ConsumerTopicId): Option[String] =
-    if topicId == ConsumerTopicId(0L, 0L) then None
-    else clusterManager.topicNames.find(name => ConsumerTopicId.forName(name) == topicId)
-
   private def createTopics(cursor: ByteCursor, session: ConnectionSession): Option[Array[Byte]] =
     final case class RequestedTopic(name: String, partitions: Int, replicationFactor: Short)
     val topics = cursor.readArray {
@@ -1118,6 +1127,73 @@ final class RequestHandler(
     }
     Some(writer.result())
 
+  private def readAclFilter(cursor: ByteCursor): Either[String, AclFilter] =
+    val resourceType = cursor.readByte()
+    val resourceName = cursor.readNullableString()
+    val patternType = cursor.readByte()
+    val principal = cursor.readNullableString()
+    val host = cursor.readNullableString()
+    val operation = cursor.readByte()
+    val permission = cursor.readByte()
+    for
+      decodedResource <- decodeResourceType(resourceType, allowAny = true)
+      decodedPattern <- decodePatternFilter(patternType)
+      decodedOperation <- decodeOperation(operation, allowAny = true)
+      decodedEffect <- decodeEffect(permission, allowAny = true)
+    yield AclFilter(decodedResource, resourceName, decodedPattern, principal, host, decodedOperation, decodedEffect)
+
+  private def decodeResourceType(value: Byte, allowAny: Boolean): Either[String, Option[ResourceType]] = value.toInt match
+    case 1 if allowAny => Right(None)
+    case 2 => Right(Some(ResourceType.Topic))
+    case 3 => Right(Some(ResourceType.Group))
+    case 4 => Right(Some(ResourceType.Cluster))
+    case 5 => Right(Some(ResourceType.TransactionalId))
+    case other => Left(s"unsupported ACL resource type: $other")
+
+  private def decodeOperation(value: Byte, allowAny: Boolean): Either[String, Option[AclOperation]] = value.toInt match
+    case 1 if allowAny => Right(None)
+    case 2 => Right(Some(AclOperation.All))
+    case 3 => Right(Some(AclOperation.Read))
+    case 4 => Right(Some(AclOperation.Write))
+    case 5 => Right(Some(AclOperation.Create))
+    case 6 => Right(Some(AclOperation.Delete))
+    case 7 => Right(Some(AclOperation.Alter))
+    case 8 => Right(Some(AclOperation.Describe))
+    case 9 => Right(Some(AclOperation.ClusterAction))
+    case 12 => Right(Some(AclOperation.IdempotentWrite))
+    case other => Left(s"unsupported ACL operation: $other")
+
+  private def decodeEffect(value: Byte, allowAny: Boolean): Either[String, Option[AclEffect]] = value.toInt match
+    case 1 if allowAny => Right(None)
+    case 2 => Right(Some(AclEffect.Deny))
+    case 3 => Right(Some(AclEffect.Allow))
+    case other => Left(s"unsupported ACL permission: $other")
+
+  private def decodePatternFilter(value: Byte): Either[String, AclPatternFilter] = value.toInt match
+    case 1 => Right(AclPatternFilter.Any)
+    case 2 => Right(AclPatternFilter.Match)
+    case 3 => Right(AclPatternFilter.Literal)
+    case 4 => Right(AclPatternFilter.Prefixed)
+    case other => Left(s"unsupported ACL pattern filter: $other")
+
+  private def resourceTypeCode(value: ResourceType): Int = value match
+    case ResourceType.Topic => 2
+    case ResourceType.Group => 3
+    case ResourceType.Cluster => 4
+    case ResourceType.TransactionalId => 5
+
+  private def patternTypeCode(value: AclPatternType): Int = value match
+    case AclPatternType.Literal => 3
+    case AclPatternType.Prefixed => 4
+
+  private def writeAclEntry(writer: ByteWriter, rule: AclRule): Unit =
+    writer.writeString(rule.principal).writeString(rule.host).writeByte(operationCode(rule.operation))
+      .writeByte(effectCode(rule.effect)): Unit
+
+  private def effectCode(value: AclEffect): Int = value match
+    case AclEffect.Deny => 2
+    case AclEffect.Allow => 3
+
   private def createAcls(cursor: ByteCursor, session: ConnectionSession): Option[Array[Byte]] =
     val requested = cursor.readArray(readAclRule(cursor))
     cursor.ensureFullyRead()
@@ -1135,34 +1211,8 @@ final class RequestHandler(
           case Left(reason) => Errors.InvalidRequest -> Some(reason)
           case Right(_) => persistenceError match
             case Some(reason) => Errors.KafkaStorageError -> Some(reason)
-            case None         => Errors.None -> None
+            case None => Errors.None -> None
       writer.writeShort(error).writeNullableString(message): Unit
-    }
-    Some(writer.result())
-
-  private def deleteAcls(cursor: ByteCursor, session: ConnectionSession): Option[Array[Byte]] =
-    val filters = cursor.readArray(readAclFilter(cursor))
-    cursor.ensureFullyRead()
-    val authorized = authorizer.nonEmpty && isAuthorized(session, AclOperation.Alter, ResourceType.Cluster, "cascade")
-    val results = filters.map { filter =>
-      if authorizer.isEmpty then (Errors.SecurityDisabled, Some("authorization is disabled"), Vector.empty[AclRule])
-      else if !authorized then
-        (Errors.ClusterAuthorizationFailed, Some("cluster authorization failed"), Vector.empty[AclRule])
-      else filter match
-        case Left(reason) => (Errors.InvalidRequest, Some(reason), Vector.empty[AclRule])
-        case Right(value) => authorizer.get.deleteRules(value) match
-          case Left(reason)  => (Errors.KafkaStorageError, Some(reason), Vector.empty[AclRule])
-          case Right(rules)  => (Errors.None, None, rules)
-    }
-    val writer = ByteWriter().writeInt(0)
-    writer.writeArray(results) { case (error, message, rules) =>
-      writer.writeShort(error).writeNullableString(message)
-      writer.writeArray(rules) { rule =>
-        writer.writeShort(Errors.None).writeNullableString(None)
-        writer.writeByte(resourceTypeCode(rule.resourceType)).writeString(rule.resourcePattern)
-          .writeByte(patternTypeCode(rule.patternType))
-        writeAclEntry(writer, rule): Unit
-      }: Unit
     }
     Some(writer.result())
 
@@ -1184,99 +1234,47 @@ final class RequestHandler(
       ).toEither.left.map(error => Option(error.getMessage).getOrElse("invalid ACL"))
     yield rule
 
-  private def readAclFilter(cursor: ByteCursor): Either[String, AclFilter] =
-    val resourceType = cursor.readByte()
-    val resourceName = cursor.readNullableString()
-    val patternType = cursor.readByte()
-    val principal = cursor.readNullableString()
-    val host = cursor.readNullableString()
-    val operation = cursor.readByte()
-    val permission = cursor.readByte()
-    for
-      decodedResource <- decodeResourceType(resourceType, allowAny = true)
-      decodedPattern <- decodePatternFilter(patternType)
-      decodedOperation <- decodeOperation(operation, allowAny = true)
-      decodedEffect <- decodeEffect(permission, allowAny = true)
-    yield AclFilter(decodedResource, resourceName, decodedPattern, principal, host, decodedOperation, decodedEffect)
-
-  private def decodeResourceType(value: Byte, allowAny: Boolean): Either[String, Option[ResourceType]] = value.toInt match
-    case 1 if allowAny => Right(None)
-    case 2             => Right(Some(ResourceType.Topic))
-    case 3             => Right(Some(ResourceType.Group))
-    case 4             => Right(Some(ResourceType.Cluster))
-    case 5             => Right(Some(ResourceType.TransactionalId))
-    case other         => Left(s"unsupported ACL resource type: $other")
-
   private def decodePatternType(value: Byte): Either[String, AclPatternType] = value.toInt match
-    case 3     => Right(AclPatternType.Literal)
-    case 4     => Right(AclPatternType.Prefixed)
+    case 3 => Right(AclPatternType.Literal)
+    case 4 => Right(AclPatternType.Prefixed)
     case other => Left(s"unsupported ACL pattern type: $other")
 
-  private def decodePatternFilter(value: Byte): Either[String, AclPatternFilter] = value.toInt match
-    case 1     => Right(AclPatternFilter.Any)
-    case 2     => Right(AclPatternFilter.Match)
-    case 3     => Right(AclPatternFilter.Literal)
-    case 4     => Right(AclPatternFilter.Prefixed)
-    case other => Left(s"unsupported ACL pattern filter: $other")
-
-  private def decodeOperation(value: Byte, allowAny: Boolean): Either[String, Option[AclOperation]] = value.toInt match
-    case 1 if allowAny => Right(None)
-    case 2             => Right(Some(AclOperation.All))
-    case 3             => Right(Some(AclOperation.Read))
-    case 4             => Right(Some(AclOperation.Write))
-    case 5             => Right(Some(AclOperation.Create))
-    case 6             => Right(Some(AclOperation.Delete))
-    case 7             => Right(Some(AclOperation.Alter))
-    case 8             => Right(Some(AclOperation.Describe))
-    case 9             => Right(Some(AclOperation.ClusterAction))
-    case 12            => Right(Some(AclOperation.IdempotentWrite))
-    case other         => Left(s"unsupported ACL operation: $other")
-
-  private def decodeEffect(value: Byte, allowAny: Boolean): Either[String, Option[AclEffect]] = value.toInt match
-    case 1 if allowAny => Right(None)
-    case 2             => Right(Some(AclEffect.Deny))
-    case 3             => Right(Some(AclEffect.Allow))
-    case other         => Left(s"unsupported ACL permission: $other")
-
-  private def resourceTypeCode(value: ResourceType): Int = value match
-    case ResourceType.Topic           => 2
-    case ResourceType.Group           => 3
-    case ResourceType.Cluster         => 4
-    case ResourceType.TransactionalId => 5
-
-  private def patternTypeCode(value: AclPatternType): Int = value match
-    case AclPatternType.Literal  => 3
-    case AclPatternType.Prefixed => 4
-
-  private def operationCode(value: AclOperation): Int = value match
-    case AclOperation.All             => 2
-    case AclOperation.Read            => 3
-    case AclOperation.Write           => 4
-    case AclOperation.Create          => 5
-    case AclOperation.Delete          => 6
-    case AclOperation.Alter           => 7
-    case AclOperation.Describe        => 8
-    case AclOperation.ClusterAction   => 9
-    case AclOperation.IdempotentWrite => 12
-
-  private def effectCode(value: AclEffect): Int = value match
-    case AclEffect.Deny  => 2
-    case AclEffect.Allow => 3
-
-  private def writeAclEntry(writer: ByteWriter, rule: AclRule): Unit =
-    writer.writeString(rule.principal).writeString(rule.host).writeByte(operationCode(rule.operation))
-      .writeByte(effectCode(rule.effect)): Unit
+  private def deleteAcls(cursor: ByteCursor, session: ConnectionSession): Option[Array[Byte]] =
+    val filters = cursor.readArray(readAclFilter(cursor))
+    cursor.ensureFullyRead()
+    val authorized = authorizer.nonEmpty && isAuthorized(session, AclOperation.Alter, ResourceType.Cluster, "cascade")
+    val results = filters.map { filter =>
+      if authorizer.isEmpty then (Errors.SecurityDisabled, Some("authorization is disabled"), Vector.empty[AclRule])
+      else if !authorized then
+        (Errors.ClusterAuthorizationFailed, Some("cluster authorization failed"), Vector.empty[AclRule])
+      else filter match
+        case Left(reason) => (Errors.InvalidRequest, Some(reason), Vector.empty[AclRule])
+        case Right(value) => authorizer.get.deleteRules(value) match
+          case Left(reason) => (Errors.KafkaStorageError, Some(reason), Vector.empty[AclRule])
+          case Right(rules) => (Errors.None, None, rules)
+    }
+    val writer = ByteWriter().writeInt(0)
+    writer.writeArray(results) { case (error, message, rules) =>
+      writer.writeShort(error).writeNullableString(message)
+      writer.writeArray(rules) { rule =>
+        writer.writeShort(Errors.None).writeNullableString(None)
+        writer.writeByte(resourceTypeCode(rule.resourceType)).writeString(rule.resourcePattern)
+          .writeByte(patternTypeCode(rule.patternType))
+        writeAclEntry(writer, rule): Unit
+      }: Unit
+    }
+    Some(writer.result())
 
   private def describeConfigs(cursor: ByteCursor): Option[Array[Byte]] =
     final case class RequestedResource(resourceType: Byte, name: String, keys: Option[Vector[String]])
     final case class VisibleConfig(name: String, value: String, source: Int)
     final case class ConfigResult(
-        resourceType: Byte,
-        name: String,
-        errorCode: Short,
-        errorMessage: Option[String],
-        values: Vector[VisibleConfig]
-    )
+                                   resourceType: Byte,
+                                   name: String,
+                                   errorCode: Short,
+                                   errorMessage: Option[String],
+                                   values: Vector[VisibleConfig]
+                                 )
     val requests = cursor.readArray {
       RequestedResource(cursor.readByte(), cursor.readString(), cursor.readNullableArray(cursor.readString()))
     }
@@ -1302,18 +1300,20 @@ final class RequestHandler(
       VisibleConfig("cascade.offset.batch.linger.ms", config.offsetBatch.lingerMillis.toString, 4),
       VisibleConfig("cascade.offset.batch.queue.timeout.ms", config.offsetBatch.queueTimeoutMillis.toString, 4)
     )
+
     def topicValues(topic: String): Vector[VisibleConfig] =
       val configured = registry.configuredLifecyclePolicy(topic)
       val policy = configured.orElse(registry.effectiveLifecyclePolicy(topic)).getOrElse(cascade.storage.TopicLifecyclePolicy.from(config.storageLifecycle))
       val lifecycleSource = if configured.nonEmpty then 1 else 5
       Vector(
-      VisibleConfig("cleanup.policy", cleanupPolicyName(policy.cleanupPolicy), lifecycleSource),
-      VisibleConfig("retention.ms", policy.retentionMillis.toString, lifecycleSource),
-      VisibleConfig("retention.bytes", policy.retentionBytes.toString, lifecycleSource),
-      VisibleConfig("segment.bytes", config.segmentBytes.toString, 5),
-      VisibleConfig("max.message.bytes", config.maxRequestBytes.toString, 5),
-      VisibleConfig("min.insync.replicas", config.minInSyncReplicas.toString, 5)
+        VisibleConfig("cleanup.policy", cleanupPolicyName(policy.cleanupPolicy), lifecycleSource),
+        VisibleConfig("retention.ms", policy.retentionMillis.toString, lifecycleSource),
+        VisibleConfig("retention.bytes", policy.retentionBytes.toString, lifecycleSource),
+        VisibleConfig("segment.bytes", config.segmentBytes.toString, 5),
+        VisibleConfig("max.message.bytes", config.maxRequestBytes.toString, 5),
+        VisibleConfig("min.insync.replicas", config.minInSyncReplicas.toString, 5)
       )
+
     def selected(values: Vector[VisibleConfig], keys: Option[Vector[String]]): Vector[VisibleConfig] =
       keys match
         case None => values
@@ -1352,6 +1352,17 @@ final class RequestHandler(
     }
     Some(writer.result())
 
+  private def cleanupPolicyName: String = cleanupPolicyName(config.storageLifecycle.cleanupPolicy)
+
+  private def cleanupPolicyName(policy: cascade.storage.CleanupPolicy): String = policy match
+    case cascade.storage.CleanupPolicy.Delete => "delete"
+    case cascade.storage.CleanupPolicy.Compact => "compact"
+    case cascade.storage.CleanupPolicy.CompactDelete => "compact,delete"
+
+  private def topicExists(topic: String): Boolean =
+    if clusterManager.isEnabled then clusterManager.topic(topic).nonEmpty
+    else registry.partitions(topic).nonEmpty
+
   private def incrementalAlterConfigs(cursor: ByteCursor, session: ConnectionSession): Option[Array[Byte]] =
     final case class Change(name: String, operation: Byte, value: Option[String])
     final case class RequestedResource(resourceType: Byte, name: String, changes: Vector[Change])
@@ -1388,10 +1399,10 @@ final class RequestHandler(
     Some(writer.result())
 
   private def applyLifecycleChanges(
-      current: cascade.storage.TopicLifecyclePolicy,
-      defaults: cascade.storage.TopicLifecyclePolicy,
-      changes: Vector[(String, Byte, Option[String])]
-  ): Either[String, cascade.storage.TopicLifecyclePolicy] =
+                                     current: cascade.storage.TopicLifecyclePolicy,
+                                     defaults: cascade.storage.TopicLifecyclePolicy,
+                                     changes: Vector[(String, Byte, Option[String])]
+                                   ): Either[String, cascade.storage.TopicLifecyclePolicy] =
     try
       val updated = changes.foldLeft(current) { case (policy, (name, operation, value)) =>
         name match
@@ -1524,6 +1535,14 @@ final class RequestHandler(
           )
     Some(membershipChangeResponse(result))
 
+  private def membershipChangeResponse(result: MembershipChangeResult): Array[Byte] =
+    ByteWriter()
+      .writeInt(0)
+      .writeShort(result.errorCode)
+      .writeCompactNullableString(result.message)
+      .writeEmptyTaggedFields()
+      .result()
+
   private def describeQuorum(version: Short, cursor: ByteCursor): Option[Array[Byte]] =
     val requested = cursor.readCompactArray {
       val topic = cursor.readCompactString()
@@ -1573,11 +1592,28 @@ final class RequestHandler(
     writer.writeEmptyTaggedFields()
     Some(writer.result())
 
+  private def writeReplicaStates(
+                                  writer: ByteWriter,
+                                  voters: Vector[QuorumVoter],
+                                  version: Short,
+                                  valid: Boolean
+                                ): Unit =
+    writer.writeCompactArray(voters) { voter =>
+      writer.writeInt(voter.id)
+      if version >= 2 then
+        writer.writeUuid(voter.directoryId.mostSignificantBits, voter.directoryId.leastSignificantBits)
+      writer.writeLong(if valid && voter.id == clusterManager.controllerId then clusterManager.metadataVersion else -1L)
+      if version >= 1 then
+        writer.writeLong(-1L)
+        writer.writeLong(if valid && voter.id == clusterManager.controllerId then System.currentTimeMillis() else -1L)
+      writer.writeEmptyTaggedFields(): Unit
+    }: Unit
+
   private def describeCluster(
-      version: Short,
-      cursor: ByteCursor,
-      session: ConnectionSession
-  ): Option[Array[Byte]] =
+                               version: Short,
+                               cursor: ByteCursor,
+                               session: ConnectionSession
+                             ): Option[Array[Byte]] =
     val includeAuthorizedOperations = cursor.readBoolean()
     val endpointType = if version >= 1 then cursor.readByte() else 1.toByte
     val includeFencedBrokers = version >= 2 && cursor.readBoolean()
@@ -1630,22 +1666,16 @@ final class RequestHandler(
       else mask
     }
 
-  private def writeReplicaStates(
-      writer: ByteWriter,
-      voters: Vector[QuorumVoter],
-      version: Short,
-      valid: Boolean
-  ): Unit =
-    writer.writeCompactArray(voters) { voter =>
-      writer.writeInt(voter.id)
-      if version >= 2 then
-        writer.writeUuid(voter.directoryId.mostSignificantBits, voter.directoryId.leastSignificantBits)
-      writer.writeLong(if valid && voter.id == clusterManager.controllerId then clusterManager.metadataVersion else -1L)
-      if version >= 1 then
-        writer.writeLong(-1L)
-        writer.writeLong(if valid && voter.id == clusterManager.controllerId then System.currentTimeMillis() else -1L)
-      writer.writeEmptyTaggedFields(): Unit
-    }: Unit
+  private def operationCode(value: AclOperation): Int = value match
+    case AclOperation.All => 2
+    case AclOperation.Read => 3
+    case AclOperation.Write => 4
+    case AclOperation.Create => 5
+    case AclOperation.Delete => 6
+    case AclOperation.Alter => 7
+    case AclOperation.Describe => 8
+    case AclOperation.ClusterAction => 9
+    case AclOperation.IdempotentWrite => 12
 
   private def removeRaftVoter(cursor: ByteCursor): Option[Array[Byte]] =
     val clusterId = cursor.readCompactNullableString()
@@ -1661,29 +1691,25 @@ final class RequestHandler(
       else clusterManager.removeVoter(voterId, VoterDirectoryId(directoryHigh, directoryLow))
     Some(membershipChangeResponse(result))
 
-  private def membershipChangeResponse(result: MembershipChangeResult): Array[Byte] =
-    ByteWriter()
-      .writeInt(0)
-      .writeShort(result.errorCode)
-      .writeCompactNullableString(result.message)
-      .writeEmptyTaggedFields()
-      .result()
-
   private def produce(version: Short, cursor: ByteCursor, session: ConnectionSession): Option[Array[Byte]] =
     val flexible = version >= 9
     val transactionalId = if flexible then cursor.readCompactNullableString() else cursor.readNullableString()
     val acknowledgements = cursor.readShort()
     val timeoutMillis = cursor.readInt()
+
     def readTopic(): (String, Vector[(Int, Option[Array[Byte]])]) =
       val topic = if flexible then cursor.readCompactString() else cursor.readString()
+
       def readPartition(): (Int, Option[Array[Byte]]) =
         val index = cursor.readInt()
         val records = if flexible then cursor.readCompactNullableBytes() else cursor.readNullableBytes()
         if flexible then cursor.skipTaggedFields()
         index -> records
+
       val partitions = if flexible then cursor.readCompactArray(readPartition()) else cursor.readArray(readPartition())
       if flexible then cursor.skipTaggedFields()
       topic -> partitions
+
     val requests = if flexible then cursor.readCompactArray(readTopic()) else cursor.readArray(readTopic())
     if flexible then cursor.skipTaggedFields()
     cursor.ensureFullyRead()
@@ -1713,7 +1739,7 @@ final class RequestHandler(
               timeoutMillis,
               replicationManager,
               if transactionalId.nonEmpty && version >= 12 &&
-                  clusterManager.supportsFeature(ClusterFeature.TransactionVersion, 2)
+                clusterManager.supportsFeature(ClusterFeature.TransactionVersion, 2)
               then TransactionProtocol.Version2
               else TransactionProtocol.Version1
             )
@@ -1728,9 +1754,11 @@ final class RequestHandler(
       None
     else
       val writer = ByteWriter()
+
       def writeTopic(result: (String, Vector[(Int, Short, Long)])): Unit = result match
         case (topic, partitions) =>
           if flexible then writer.writeCompactString(topic) else writer.writeString(topic)
+
           def writePartition(result: (Int, Short, Long)): Unit = result match
             case (index, error, baseOffset) =>
               writer.writeInt(index).writeShort(error).writeLong(baseOffset).writeLong(-1L)
@@ -1740,9 +1768,11 @@ final class RequestHandler(
                 else writer.writeArray(Vector.empty[Unit])(_ => ())
                 if flexible then writer.writeCompactNullableString(None) else writer.writeNullableString(None)
               if flexible then writer.writeEmptyTaggedFields()
+
           if flexible then writer.writeCompactArray(partitions)(writePartition)
           else writer.writeArray(partitions)(writePartition)
           if flexible then writer.writeEmptyTaggedFields()
+
       if flexible then writer.writeCompactArray(results)(writeTopic) else writer.writeArray(results)(writeTopic)
       writer.writeInt(session.consumeThrottleMillis())
       if flexible then writer.writeEmptyTaggedFields()
@@ -1895,19 +1925,21 @@ final class RequestHandler(
 
   private def addPartitionsToTxn(version: Short, cursor: ByteCursor): Option[Array[Byte]] =
     final case class RequestedTransaction(
-        transactionalId: String,
-        producerId: Long,
-        producerEpoch: Short,
-        verifyOnly: Boolean,
-        topics: Vector[(String, Vector[Int])]
-    )
+                                           transactionalId: String,
+                                           producerId: Long,
+                                           producerEpoch: Short,
+                                           verifyOnly: Boolean,
+                                           topics: Vector[(String, Vector[Int])]
+                                         )
     val flexible = version >= 3
+
     def readTopics(): Vector[(String, Vector[Int])] =
       def readTopic(): (String, Vector[Int]) =
         val topic = if flexible then cursor.readCompactString() else cursor.readString()
         val partitions = if flexible then cursor.readCompactArray(cursor.readInt()) else cursor.readArray(cursor.readInt())
         if flexible then cursor.skipTaggedFields()
         topic -> partitions
+
       if flexible then cursor.readCompactArray(readTopic()) else cursor.readArray(readTopic())
 
     val transactions =
@@ -1955,18 +1987,20 @@ final class RequestHandler(
     }
 
     val writer = ByteWriter().writeInt(0)
+
     def writeTopicResults(transaction: RequestedTransaction, errors: Map[cascade.storage.TopicPartition, Short]): Unit =
-      val writeTopic: ((String, Vector[Int])) => Unit = { case (topic, partitions) =>
-        if flexible then writer.writeCompactString(topic) else writer.writeString(topic)
-        val writePartition: Int => Unit = { index =>
-          val key = cascade.storage.TopicPartition(topic, index)
-          val error = if partitionExists(topic, index) then errors.getOrElse(key, Errors.InvalidRequest) else Errors.UnknownTopicOrPartition
-          writer.writeInt(index).writeShort(error)
+      val writeTopic: ((String, Vector[Int])) => Unit = {
+        case (topic, partitions) =>
+          if flexible then writer.writeCompactString(topic) else writer.writeString(topic)
+          val writePartition: Int => Unit = { index =>
+            val key = cascade.storage.TopicPartition(topic, index)
+            val error = if partitionExists(topic, index) then errors.getOrElse(key, Errors.InvalidRequest) else Errors.UnknownTopicOrPartition
+            writer.writeInt(index).writeShort(error)
+            if flexible then writer.writeEmptyTaggedFields()
+            ()
+          }
+          if flexible then writer.writeCompactArray(partitions)(writePartition) else writer.writeArray(partitions)(writePartition)
           if flexible then writer.writeEmptyTaggedFields()
-          ()
-        }
-        if flexible then writer.writeCompactArray(partitions)(writePartition) else writer.writeArray(partitions)(writePartition)
-        if flexible then writer.writeEmptyTaggedFields()
       }
       if flexible then writer.writeCompactArray(transaction.topics)(writeTopic) else writer.writeArray(transaction.topics)(writeTopic)
 
@@ -2033,8 +2067,10 @@ final class RequestHandler(
     val generationId = if version >= 3 then cursor.readInt() else -1
     val memberId = if version >= 3 then cursor.readCompactString() else ""
     val groupInstanceId = if version >= 3 then cursor.readCompactNullableString() else None
+
     def readTopic(): (String, Vector[RequestedOffset]) =
       val topic = if flexible then cursor.readCompactString() else cursor.readString()
+
       def readOffset(): RequestedOffset =
         val index = cursor.readInt()
         val offset = cursor.readLong()
@@ -2047,9 +2083,11 @@ final class RequestHandler(
         )
         if flexible then cursor.skipTaggedFields()
         result
+
       val offsets = if flexible then cursor.readCompactArray(readOffset()) else cursor.readArray(readOffset())
       if flexible then cursor.skipTaggedFields()
       topic -> offsets
+
     val requested = if flexible then cursor.readCompactArray(readTopic()) else cursor.readArray(readTopic())
     if flexible then cursor.skipTaggedFields()
     cursor.ensureFullyRead()
@@ -2070,15 +2108,19 @@ final class RequestHandler(
           else TransactionProtocol.Version1
         )
     val writer = ByteWriter().writeInt(0)
+
     def writeTopic(value: (String, Vector[RequestedOffset])): Unit = value match
       case (topic, offsets) =>
         if flexible then writer.writeCompactString(topic) else writer.writeString(topic)
+
         def writeOffset(offset: RequestedOffset): Unit =
           val error = if offset.exists then transactionError else Errors.UnknownTopicOrPartition
           writer.writeInt(offset.index).writeShort(error)
           if flexible then writer.writeEmptyTaggedFields()
+
         if flexible then writer.writeCompactArray(offsets)(writeOffset) else writer.writeArray(offsets)(writeOffset)
         if flexible then writer.writeEmptyTaggedFields()
+
     if flexible then writer.writeCompactArray(requested)(writeTopic) else writer.writeArray(requested)(writeTopic)
     if flexible then writer.writeEmptyTaggedFields()
     Some(writer.result())
@@ -2095,7 +2137,7 @@ final class RequestHandler(
         else if !isTransactionCoordinatorFor(transactionalId) then Errors.NotCoordinator -> None
         else deliveryCoordinator.describeTransaction(transactionalId) match
           case Some(value) => Errors.None -> Some(value)
-          case None        => Errors.TransactionalIdNotFound -> None
+          case None => Errors.TransactionalIdNotFound -> None
       writer.writeShort(error)
       writer.writeCompactString(transactionalId)
       writer.writeCompactString(description.map(_.state.wireName).getOrElse(""))
@@ -2135,11 +2177,11 @@ final class RequestHandler(
         val matcher = compiledPattern.collectFirst { case Right(value) => value }
         deliveryCoordinator.listTransactions().filter { transaction =>
           isTransactionCoordinatorFor(transaction.transactionalId) &&
-          isAuthorized(session, AclOperation.Describe, ResourceType.TransactionalId, transaction.transactionalId) &&
-          (stateFilters.isEmpty || stateFilters.contains(transaction.state.wireName)) &&
-          (producerFilters.isEmpty || producerFilters.contains(transaction.producerId)) &&
-          (durationFilter < 0L || transaction.durationMillis.exists(_ > durationFilter)) &&
-          matcher.forall(_.matcher(transaction.transactionalId).matches())
+            isAuthorized(session, AclOperation.Describe, ResourceType.TransactionalId, transaction.transactionalId) &&
+            (stateFilters.isEmpty || stateFilters.contains(transaction.state.wireName)) &&
+            (producerFilters.isEmpty || producerFilters.contains(transaction.producerId)) &&
+            (durationFilter < 0L || transaction.durationMillis.exists(_ > durationFilter)) &&
+            matcher.forall(_.matcher(transaction.transactionalId).matches())
         }
 
     val writer = ByteWriter().writeInt(0).writeShort(patternError.getOrElse(Errors.None))
@@ -2152,6 +2194,54 @@ final class RequestHandler(
     }
     writer.writeEmptyTaggedFields()
     Some(writer.result())
+
+  private def isAuthorized(
+                            session: ConnectionSession,
+                            operation: AclOperation,
+                            resourceType: ResourceType,
+                            resourceName: String
+                          ): Boolean =
+    authorizer match
+      case None => true
+      case Some(current) =>
+        val allowed = current.authorizeAny(session.authorizationPrincipals, operation, Resource(resourceType, resourceName), session.remoteAddress)
+        recordAudit(
+          "authorization",
+          session,
+          if allowed then "allowed" else "denied",
+          Some(operation.toString),
+          Some(resourceType.toString),
+          Some(resourceName)
+        )
+        allowed
+
+  private def recordAudit(
+                           eventType: String,
+                           session: ConnectionSession,
+                           decision: String,
+                           operation: Option[String] = None,
+                           resourceType: Option[String] = None,
+                           resource: Option[String] = None,
+                           mechanism: Option[String] = None
+                         ): Unit =
+    audit.foreach(
+      _.record(
+        AuditEvent(
+          eventType,
+          session.principal,
+          session.remoteAddress,
+          session.secure,
+          decision,
+          operation,
+          resourceType,
+          resource,
+          mechanism
+        )
+      )
+    )
+
+  private def isTransactionCoordinatorFor(key: String): Boolean =
+    !clusterManager.isEnabled || clusterManager.ownsCoordinator(CoordinatorKey.transaction(key))
 
   private def describeProducers(cursor: ByteCursor, session: ConnectionSession): Option[Array[Byte]] =
     val requested = cursor.readCompactArray {
@@ -2176,7 +2266,7 @@ final class RequestHandler(
             Errors.NotLeaderOrFollower -> Vector.empty
           else deliveryCoordinator.describeProducers(topic, partition) match
             case Some(values) => Errors.None -> values
-            case None         => Errors.UnknownTopicOrPartition -> Vector.empty
+            case None => Errors.UnknownTopicOrPartition -> Vector.empty
         writer.writeInt(partition)
         writer.writeShort(error)
         writer.writeCompactNullableString(None)
@@ -2201,7 +2291,7 @@ final class RequestHandler(
     val (requestHeader, cursor) = RequestHeader.decode(frame)
     apiKey match
       case ApiKey.JoinGroup | ApiKey.Heartbeat | ApiKey.LeaveGroup |
-          ApiKey.SyncGroup =>
+           ApiKey.SyncGroup =>
         requireAuthorized(session, AclOperation.Read, ResourceType.Group, cursor.readString())
       case ApiKey.ConsumerGroupHeartbeat =>
         requireAuthorized(session, AclOperation.Read, ResourceType.Group, cursor.readCompactString())
@@ -2217,6 +2307,7 @@ final class RequestHandler(
           case None => requireAuthorized(session, AclOperation.IdempotentWrite, ResourceType.Cluster, "cascade")
       case ApiKey.AddPartitionsToTxn =>
         val flexible = requestHeader.apiVersion >= 3
+
         def authorizeTopics(): Unit =
           def authorizeTopic(): Unit =
             val topic = if flexible then cursor.readCompactString() else cursor.readString()
@@ -2225,6 +2316,7 @@ final class RequestHandler(
               cursor.readCompactArray(cursor.readInt()): Unit
               cursor.skipTaggedFields()
             else cursor.readArray(cursor.readInt()): Unit
+
           if flexible then cursor.readCompactArray(authorizeTopic()): Unit else cursor.readArray(authorizeTopic()): Unit
 
         def authorizeTransaction(includeVerifyOnly: Boolean): Unit =
@@ -2271,77 +2363,11 @@ final class RequestHandler(
         }: Unit
       case _ => ()
 
-  private def isAuthorized(
-      session: ConnectionSession,
-      operation: AclOperation,
-      resourceType: ResourceType,
-      resourceName: String
-  ): Boolean =
-    authorizer match
-      case None => true
-      case Some(current) =>
-        val allowed = current.authorizeAny(session.authorizationPrincipals, operation, Resource(resourceType, resourceName), session.remoteAddress)
-        recordAudit(
-          "authorization",
-          session,
-          if allowed then "allowed" else "denied",
-          Some(operation.toString),
-          Some(resourceType.toString),
-          Some(resourceName)
-        )
-        allowed
-
   private def requireAuthorized(
-      session: ConnectionSession,
-      operation: AclOperation,
-      resourceType: ResourceType,
-      resourceName: String
-  ): Unit =
+                                 session: ConnectionSession,
+                                 operation: AclOperation,
+                                 resourceType: ResourceType,
+                                 resourceName: String
+                               ): Unit =
     if !isAuthorized(session, operation, resourceType, resourceName) then
       throw ProtocolException(s"${operation.toString.toLowerCase} authorization failed for ${resourceType.toString.toLowerCase}")
-
-  private def recordAudit(
-      eventType: String,
-      session: ConnectionSession,
-      decision: String,
-      operation: Option[String] = None,
-      resourceType: Option[String] = None,
-      resource: Option[String] = None,
-      mechanism: Option[String] = None
-  ): Unit =
-    audit.foreach(
-      _.record(
-        AuditEvent(
-          eventType,
-          session.principal,
-          session.remoteAddress,
-          session.secure,
-          decision,
-          operation,
-          resourceType,
-          resource,
-          mechanism
-        )
-      )
-    )
-
-  private def partitionExists(topic: String, partition: Int): Boolean =
-    if clusterManager.isEnabled then clusterManager.partition(topic, partition).nonEmpty
-    else registry.partition(topic, partition).nonEmpty
-
-  private def topicExists(topic: String): Boolean =
-    if clusterManager.isEnabled then clusterManager.topic(topic).nonEmpty
-    else registry.partitions(topic).nonEmpty
-
-  private def cleanupPolicyName: String = cleanupPolicyName(config.storageLifecycle.cleanupPolicy)
-
-  private def cleanupPolicyName(policy: cascade.storage.CleanupPolicy): String = policy match
-    case cascade.storage.CleanupPolicy.Delete        => "delete"
-    case cascade.storage.CleanupPolicy.Compact       => "compact"
-    case cascade.storage.CleanupPolicy.CompactDelete => "compact,delete"
-
-  private def isGroupCoordinatorFor(key: String): Boolean =
-    !clusterManager.isEnabled || clusterManager.ownsCoordinator(CoordinatorKey.group(key))
-
-  private def isTransactionCoordinatorFor(key: String): Boolean =
-    !clusterManager.isEnabled || clusterManager.ownsCoordinator(CoordinatorKey.transaction(key))

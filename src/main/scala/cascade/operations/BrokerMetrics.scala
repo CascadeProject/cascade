@@ -1,18 +1,19 @@
 package cascade.operations
 
-import cascade.security.{DistributedQuotaSnapshot, RequestQuotaSnapshot, TlsReloadSnapshot}
-import cascade.coordinator.{CoordinatorMetricsSnapshot, CoordinatorPublicationSnapshot, CoordinatorQuorumSnapshot, CoordinatorReadSnapshot}
 import cascade.cluster.{MetadataJournalSnapshot, MetadataTransferSnapshot, ShardObjectSnapshot}
+import cascade.coordinator.{CoordinatorMetricsSnapshot, CoordinatorPublicationSnapshot, CoordinatorQuorumSnapshot, CoordinatorReadSnapshot}
+import cascade.security.{DistributedQuotaSnapshot, RequestQuotaSnapshot, TlsReloadSnapshot}
+
 import java.util.concurrent.atomic.AtomicLong
 
 final case class TrafficSnapshot(
-    requests: Long,
-    requestBytes: Long,
-    responses: Long,
-    responseBytes: Long,
-    failures: Long,
-    requestNanos: Long
-)
+                                  requests: Long,
+                                  requestBytes: Long,
+                                  responses: Long,
+                                  responseBytes: Long,
+                                  failures: Long,
+                                  requestNanos: Long
+                                )
 
 final class TrafficMetrics:
   private val requests = AtomicLong(0L)
@@ -45,11 +46,11 @@ final class TrafficMetrics:
     )
 
 final case class TrafficQuotaSnapshot(
-    request: RequestQuotaSnapshot,
-    response: RequestQuotaSnapshot,
-    produce: RequestQuotaSnapshot,
-    fetch: RequestQuotaSnapshot
-)
+                                       request: RequestQuotaSnapshot,
+                                       response: RequestQuotaSnapshot,
+                                       produce: RequestQuotaSnapshot,
+                                       fetch: RequestQuotaSnapshot
+                                     )
 
 object TrafficQuotaSnapshot:
   val Empty: TrafficQuotaSnapshot = TrafficQuotaSnapshot(
@@ -60,49 +61,49 @@ object TrafficQuotaSnapshot:
   )
 
 final case class BrokerMetricsSnapshot(
-    nodeId: Int,
-    uptimeMillis: Long,
-    running: Boolean,
-    clustered: Boolean,
-    controllerId: Int,
-    brokerFenced: Boolean,
-    topics: Int,
-    partitions: Int,
-    activeConnections: Int,
-    rejectedConnections: Long,
-    activeRequests: Int,
-    rejectedRequests: Long,
-    quotaPrincipals: Int,
-    quotaThrottledRequests: Long,
-    quotaRejectedRequests: Long,
-    quotaThrottleMillis: Long,
-    traffic: TrafficSnapshot,
-    flushOperations: Long,
-    flushBytes: Long,
-    flushNanos: Long,
-    pendingFlushBytes: Long,
-    lifecycleRuns: Long,
-    retiredSegments: Long,
-    reclaimedBytes: Long,
-    rejectedAppends: Long,
-    usableDiskBytes: Long,
-    totalDiskBytes: Long,
-    heapUsedBytes: Long,
-    heapMaxBytes: Long,
-    peerSecurity: PeerSecuritySnapshot = PeerSecuritySnapshot.Empty,
-    authentication: AuthenticationSnapshot = AuthenticationSnapshot.Empty,
-    tlsReload: TlsReloadSnapshot = TlsReloadSnapshot.Empty,
-    trafficQuotas: TrafficQuotaSnapshot = TrafficQuotaSnapshot.Empty,
-    coordinator: CoordinatorMetricsSnapshot = CoordinatorMetricsSnapshot.Empty,
-    coordinatorPublication: CoordinatorPublicationSnapshot = CoordinatorPublicationSnapshot(),
-    metadataJournal: MetadataJournalSnapshot = MetadataJournalSnapshot.Empty,
-    metadataTransfers: MetadataTransferSnapshot = MetadataTransferSnapshot.Empty,
-    shardObjects: ShardObjectSnapshot = ShardObjectSnapshot(),
-    offsetBatch: cascade.group.OffsetBatchSnapshot = cascade.group.OffsetBatchSnapshot(),
-    coordinatorReads: CoordinatorReadSnapshot = CoordinatorReadSnapshot(),
-    coordinatorQuorum: CoordinatorQuorumSnapshot = CoordinatorQuorumSnapshot(),
-    distributedQuota: DistributedQuotaSnapshot = DistributedQuotaSnapshot()
-)
+                                        nodeId: Int,
+                                        uptimeMillis: Long,
+                                        running: Boolean,
+                                        clustered: Boolean,
+                                        controllerId: Int,
+                                        brokerFenced: Boolean,
+                                        topics: Int,
+                                        partitions: Int,
+                                        activeConnections: Int,
+                                        rejectedConnections: Long,
+                                        activeRequests: Int,
+                                        rejectedRequests: Long,
+                                        quotaPrincipals: Int,
+                                        quotaThrottledRequests: Long,
+                                        quotaRejectedRequests: Long,
+                                        quotaThrottleMillis: Long,
+                                        traffic: TrafficSnapshot,
+                                        flushOperations: Long,
+                                        flushBytes: Long,
+                                        flushNanos: Long,
+                                        pendingFlushBytes: Long,
+                                        lifecycleRuns: Long,
+                                        retiredSegments: Long,
+                                        reclaimedBytes: Long,
+                                        rejectedAppends: Long,
+                                        usableDiskBytes: Long,
+                                        totalDiskBytes: Long,
+                                        heapUsedBytes: Long,
+                                        heapMaxBytes: Long,
+                                        peerSecurity: PeerSecuritySnapshot = PeerSecuritySnapshot.Empty,
+                                        authentication: AuthenticationSnapshot = AuthenticationSnapshot.Empty,
+                                        tlsReload: TlsReloadSnapshot = TlsReloadSnapshot.Empty,
+                                        trafficQuotas: TrafficQuotaSnapshot = TrafficQuotaSnapshot.Empty,
+                                        coordinator: CoordinatorMetricsSnapshot = CoordinatorMetricsSnapshot.Empty,
+                                        coordinatorPublication: CoordinatorPublicationSnapshot = CoordinatorPublicationSnapshot(),
+                                        metadataJournal: MetadataJournalSnapshot = MetadataJournalSnapshot.Empty,
+                                        metadataTransfers: MetadataTransferSnapshot = MetadataTransferSnapshot.Empty,
+                                        shardObjects: ShardObjectSnapshot = ShardObjectSnapshot(),
+                                        offsetBatch: cascade.group.OffsetBatchSnapshot = cascade.group.OffsetBatchSnapshot(),
+                                        coordinatorReads: CoordinatorReadSnapshot = CoordinatorReadSnapshot(),
+                                        coordinatorQuorum: CoordinatorQuorumSnapshot = CoordinatorQuorumSnapshot(),
+                                        distributedQuota: DistributedQuotaSnapshot = DistributedQuotaSnapshot()
+                                      )
 
 object PrometheusMetrics:
   val ContentType = "text/plain; version=0.0.4; charset=utf-8"
@@ -268,29 +269,29 @@ object PrometheusMetrics:
     builder.result()
 
   private def gauge(
-      builder: StringBuilder,
-      name: String,
-      help: String,
-      value: Double,
-      labels: Map[String, String]
-  ): Unit = metric(builder, name, help, "gauge", value, labels)
+                     builder: StringBuilder,
+                     name: String,
+                     help: String,
+                     value: Double,
+                     labels: Map[String, String]
+                   ): Unit = metric(builder, name, help, "gauge", value, labels)
 
   private def counter(
-      builder: StringBuilder,
-      name: String,
-      help: String,
-      value: Double,
-      labels: Map[String, String]
-  ): Unit = metric(builder, name, help, "counter", value, labels)
+                       builder: StringBuilder,
+                       name: String,
+                       help: String,
+                       value: Double,
+                       labels: Map[String, String]
+                     ): Unit = metric(builder, name, help, "counter", value, labels)
 
   private def metric(
-      builder: StringBuilder,
-      name: String,
-      help: String,
-      metricType: String,
-      value: Double,
-      labels: Map[String, String]
-  ): Unit =
+                      builder: StringBuilder,
+                      name: String,
+                      help: String,
+                      metricType: String,
+                      value: Double,
+                      labels: Map[String, String]
+                    ): Unit =
     builder.append("# HELP ").append(name).append(' ').append(escapeHelp(help)).append('\n')
     builder.append("# TYPE ").append(name).append(' ').append(metricType).append('\n')
     builder.append(name).append(encodeLabels(labels)).append(' ').append(format(value)).append('\n'): Unit
