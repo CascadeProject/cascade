@@ -5,6 +5,8 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const defaultRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const startMarker = '<!-- API_MATRIX_START -->';
+const endMarker = '<!-- API_MATRIX_END -->';
 
 export function loadMatrix(root) {
     const matrixPath = path.join(root, 'compatibility', 'api-matrix.json');
@@ -56,12 +58,43 @@ export function renderTable(matrix) {
         return `| ${entry.name} | ${entry.key} | ${versions} | ${entry.coverage} |`;
     });
     return [
-        '<!-- API_MATRIX_START -->',
+        startMarker,
         '| API | Key | Versions | Coverage |',
         '| --- | ---: | ---: | --- |',
         ...rows,
-        '<!-- API_MATRIX_END -->'
+        endMarker
     ].join('\n');
+}
+
+function matrixBounds(readme) {
+    function markerPosition(marker) {
+        const index = readme.indexOf(marker);
+        const after = index + marker.length;
+        if (index < 0 || index !== readme.lastIndexOf(marker) ||
+            (index > 0 && readme[index - 1] !== '\n') || (after < readme.length && readme[after] !== '\n')) {
+            throw new Error('README API matrix markers must each appear once on a separate line');
+        }
+        return index;
+    }
+
+    const start = markerPosition(startMarker);
+    const end = markerPosition(endMarker);
+    if (end < start) throw new Error('README API matrix markers are out of order');
+    return {start, after: end + endMarker.length};
+}
+
+// Ignore only editor padding and separator widths, not Markdown code indentation.
+function tableContent(block) {
+    const lines = block.split('\n').slice(1, -1);
+    while (lines.length && !lines[0].trim()) lines.shift();
+    while (lines.length && !lines.at(-1).trim()) lines.pop();
+    if (lines.some(row => !row.startsWith('|') || !row.trimEnd().endsWith('|'))) {
+        throw new Error('README API matrix is stale: malformed table row');
+    }
+    return lines.map((row, i) => row.split('|').map(cell => {
+        const value = cell.trim();
+        return i === 1 ? value.replace(/^-{3,}(:?)$/, '---$1') : value;
+    }).join('|')).join('\n');
 }
 
 function comparable(entries) {
@@ -82,12 +115,11 @@ export function validate(root = defaultRoot) {
     const readmePath = path.join(root, 'README.md');
     const readme = fs.readFileSync(readmePath, 'utf8').replaceAll('\r\n', '\n');
     const rendered = renderTable(matrix);
-    const start = readme.indexOf('<!-- API_MATRIX_START -->');
-    const endMarker = '<!-- API_MATRIX_END -->';
-    const end = readme.indexOf(endMarker, start);
-    if (start < 0 || end < 0) throw new Error('README API matrix markers are missing');
-    const documented = readme.slice(start, end + endMarker.length);
-    if (documented !== rendered) throw new Error('README API matrix is stale; run node scripts/validate-api-matrix.mjs --write');
+    const {start, after} = matrixBounds(readme);
+    const documented = readme.slice(start, after);
+    if (tableContent(documented) !== tableContent(rendered)) {
+        throw new Error('README API matrix is stale; run node scripts/validate-api-matrix.mjs --write');
+    }
     return {status: 'passed', APIs: matrix.length};
 }
 
@@ -95,12 +127,8 @@ export function writeReadme(root = defaultRoot) {
     const matrix = loadMatrix(root);
     const readmePath = path.join(root, 'README.md');
     const readme = fs.readFileSync(readmePath, 'utf8').replaceAll('\r\n', '\n');
-    const startMarker = '<!-- API_MATRIX_START -->';
-    const endMarker = '<!-- API_MATRIX_END -->';
-    const start = readme.indexOf(startMarker);
-    const end = readme.indexOf(endMarker, start);
-    if (start < 0 || end < 0) throw new Error('README API matrix markers are missing');
-    const next = readme.slice(0, start) + renderTable(matrix) + readme.slice(end + endMarker.length);
+    const {start, after} = matrixBounds(readme);
+    const next = readme.slice(0, start) + renderTable(matrix) + readme.slice(after);
     fs.writeFileSync(readmePath, next);
 }
 
