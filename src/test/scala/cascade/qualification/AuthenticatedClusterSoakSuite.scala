@@ -7,6 +7,18 @@ import java.time.Instant
 final class AuthenticatedClusterSoakSuite extends munit.FunSuite:
   override val munitTimeout = scala.concurrent.duration.Duration(120L, "seconds")
 
+  test("revision lookup drains large Git status output without retaining file names") {
+    val javaExe = if System.getProperty("os.name").startsWith("Windows") then "java.exe" else "java"
+    def command(exit: Int, stream: String = "stdout") = ProcessBuilder(
+      java.nio.file.Path.of(System.getProperty("java.home"), "bin", javaExe).toString,
+      "-Xmx32m", "-XX:ActiveProcessorCount=2", "-cp", System.getProperty("java.class.path"),
+      "cascade.qualification.RevisionOutputProbe", exit.toString, stream
+    )
+    assertEquals(SoakEvidence.outputPrefix(command(0), 1), "M")
+    assertEquals(SoakEvidence.outputPrefix(command(0, "stderr"), 1), "M")
+    intercept[IllegalStateException](SoakEvidence.outputPrefix(command(1), 1))
+  }
+
   test("authenticated RF=3 smoke preserves exact transactions through rotation, rebalance, failover, and restart") {
     val report = AuthenticatedClusterSoak.run(
       SoakConfig(
@@ -69,3 +81,11 @@ final class AuthenticatedClusterSoakSuite extends munit.FunSuite:
       finally files.close()
     finally SecurityTestSupport.deleteTree(directory)
   }
+
+object RevisionOutputProbe:
+  def main(args: Array[String]): Unit =
+    val block = "M changed-file\n" * 1024
+    val stream = if args.last == "stderr" then System.err else System.out
+    (1 to 64).foreach(_ => stream.print(block))
+    stream.flush()
+    System.exit(args.head.toInt)

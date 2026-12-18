@@ -100,7 +100,7 @@ object CoordinatorScaleQualification:
     require(rounds > 0 && rounds <= 100, "rounds must be between 1 and 100")
     require(!persistent || groupCount <= 2000, "persistent mode is bounded to 2000 simultaneously resident clients")
     val startedAt = Instant.now()
-    val revision = currentRevision()
+    val revision = SoakEvidence.currentRevision()
     val perIpLimit = connectionLimit(groupCount, persistent)
     // This is a capacity run, not the accelerated fault-injection clock.
     val timing = cascade.broker.BrokerConfig()
@@ -304,16 +304,3 @@ object CoordinatorScaleQualification:
       }
       if !ready then Thread.sleep(25L)
     require(ready, s"brokers ${nodeIds.toVector.sorted.mkString(",")} did not converge to ready before $timeout")
-
-  private def currentRevision(): String =
-    def git(arguments: String*): String =
-      val process = ProcessBuilder((Vector("git") ++ arguments).asJava).redirectErrorStream(true).start()
-      if !process.waitFor(5L, TimeUnit.SECONDS) then
-        process.destroyForcibly()
-        throw IllegalStateException("git revision lookup timed out")
-      val result = String(process.getInputStream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).trim
-      if process.exitValue() != 0 then throw IllegalStateException("git revision lookup failed")
-      result
-    val revision = git("rev-parse", "HEAD")
-    require(revision.matches("[0-9a-f]{40}"), "invalid revision")
-    revision + (if git("status", "--porcelain").nonEmpty then "+working-tree" else "")

@@ -1,11 +1,11 @@
 package cascade.qualification
 
+import java.io.OutputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.{AtomicMoveNotSupportedException, Files, Path, StandardCopyOption}
 import java.time.Instant
 import java.util.Locale
-import java.util.concurrent.TimeUnit
-import scala.jdk.CollectionConverters.*
+import java.util.concurrent.{FutureTask, TimeUnit}
 
 enum SoakProfile(val cliName: String):
   case Local extends SoakProfile("local")
@@ -111,18 +111,32 @@ final case class SoakReport(
     s"\"$escaped\""
 
 object SoakEvidence:
-  def currentRevision(): String =
-    def git(arguments: String*): String =
-      val process = ProcessBuilder((Vector("git") ++ arguments).asJava).redirectErrorStream(true).start()
+  // A large working tree can fill the OS pipe before Git exits. Read concurrently,
+  // keeping only the SHA or the first byte indicating a dirty checkout.
+  private[qualification] def outputPrefix(command: ProcessBuilder, limit: Int): String =
+    // A warning-only status (e.g. an unreadable directory) is not evidence of a clean tree.
+    val process = command.redirectErrorStream(true).start()
+    val reader = new FutureTask[String](() =>
+      scala.util.Using.resource(process.getInputStream) { input =>
+        val prefix = input.readNBytes(limit)
+        input.transferTo(OutputStream.nullOutputStream()): Unit
+        String(prefix, StandardCharsets.UTF_8)
+      }
+    )
+    try
+      Thread.startVirtualThread(reader)
       if !process.waitFor(5L, TimeUnit.SECONDS) then
-        process.destroyForcibly()
         throw IllegalStateException("git revision lookup timed out")
-      val output = String(process.getInputStream.readAllBytes(), StandardCharsets.UTF_8).trim
-      if process.exitValue() != 0 then throw IllegalStateException(s"git revision lookup failed: $output")
-      output
-    val revision = git("rev-parse", "HEAD")
+      if process.exitValue() != 0 then throw IllegalStateException("git revision lookup failed")
+      reader.get(1L, TimeUnit.SECONDS)
+    finally
+      if process.isAlive then process.destroyForcibly(): Unit
+
+  def currentRevision(): String =
+    val revision = outputPrefix(ProcessBuilder("git", "rev-parse", "HEAD"), 64).trim
     require(revision.matches("[0-9a-f]{40}"), "invalid Git revision")
-    revision + (if git("status", "--porcelain").nonEmpty then "+working-tree" else "")
+    val dirty = outputPrefix(ProcessBuilder("git", "--no-optional-locks", "status", "--porcelain"), 1).nonEmpty
+    revision + (if dirty then "+working-tree" else "")
 
   def writeAtomically(path: Path, report: SoakReport): Unit =
     val absolute = path.toAbsolutePath.normalize()
