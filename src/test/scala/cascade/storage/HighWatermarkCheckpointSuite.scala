@@ -1,7 +1,8 @@
 package cascade.storage
 
-import java.nio.file.{Files, StandardOpenOption}
 import munit.FunSuite
+
+import java.nio.file.{Files, StandardOpenOption}
 import scala.jdk.CollectionConverters.*
 
 final class HighWatermarkCheckpointSuite extends FunSuite:

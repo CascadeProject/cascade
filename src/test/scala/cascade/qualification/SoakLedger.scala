@@ -7,9 +7,9 @@ import java.util.zip.{CRC32C, CheckedInputStream, CheckedOutputStream}
 import scala.util.control.NonFatal
 
 /** Only actual producer acknowledgements are stored. Transaction markers and
-  * aborted batches can leave gaps, so offsets cannot be derived from sequence.
-  * The payload, however, is a deterministic function of tenant and sequence.
-  */
+ * aborted batches can leave gaps, so offsets cannot be derived from sequence.
+ * The payload, however, is a deterministic function of tenant and sequence.
+ */
 private[qualification] object SoakLedger:
   def payload(tenant: Int, sequence: Long, bytes: Int): Array[Byte] =
     val value = new Array[Byte](bytes)
@@ -68,9 +68,6 @@ private[qualification] final class SoakLedger(path: Path, tenant: Int, bytes: In
   private var lastOffset = -1L
   private var acknowledged = 0L
 
-  def count: Long = acknowledged
-  def verified: Long = reader.verified
-
   def append(offset: Long): Unit =
     if offset <= lastOffset then throw IllegalStateException(s"tenant $tenant non-increasing acknowledgement $offset")
     output.writeLong(offset)
@@ -88,6 +85,10 @@ private[qualification] final class SoakLedger(path: Path, tenant: Int, bytes: In
     reader.finish()
     if verified != count then throw IllegalStateException(s"tenant $tenant has uncommitted acknowledgements")
     SoakLedger.Snapshot(path, tenant, bytes, count, checksum.getValue)
+
+  def count: Long = acknowledged
+
+  def verified: Long = reader.verified
 
   override def close(): Unit =
     try output.close()

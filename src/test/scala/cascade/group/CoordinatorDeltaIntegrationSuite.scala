@@ -21,9 +21,11 @@ final class CoordinatorDeltaIntegrationSuite extends FunSuite:
       val (term, _, metadata) = CoordinatorProbe.snapshot(controller)
       val a = "group-a"
       val b = Iterator.from(0).map(i => s"group-b-$i").find(id => CoordinatorShard.group(id) != CoordinatorShard.group(a)).get
+
       def delta(group: String, offset: Long) = CoordinatorDelta(term, Vector(CoordinatorShardUpdate(
         CoordinatorShard.group(group), metadata.coordinator.shardVersion(CoordinatorShard.group(group)), payload(group, offset)
       )))
+
       assertEquals(CoordinatorProbe.commit(controller, delta(a, 10L)), Errors.None)
       assertEquals(CoordinatorProbe.commit(controller, delta(b, 20L)), Errors.None)
       assertEquals(CoordinatorProbe.commit(controller, delta(a, 99L)), Errors.CoordinatorLoadInProgress)

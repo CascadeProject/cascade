@@ -2,10 +2,11 @@ package cascade.coordinator
 
 import cascade.cluster.{ClusterNode, CoordinatorMetadata, QuorumMembership}
 import cascade.delivery.{DeliveryImage, DeliveryShardCodec, ProducerRegistration}
-import cascade.group.{CommittedOffset, GroupCodec, GroupImage, GroupOffsetKey, GroupShardCodec, OffsetCommitValue}
+import cascade.group.*
 import cascade.protocol.{ByteWriter, Errors}
-import java.nio.file.{Files, Path}
 import munit.FunSuite
+
+import java.nio.file.{Files, Path}
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
 
@@ -212,6 +213,7 @@ final class CoordinatorShardStoreSuite extends FunSuite:
         val update = CoordinatorShardUpdate(CoordinatorShard.Allocator, 0L, ByteWriter().writeLong(nextId).result().toVector)
         val image = CoordinatorShardState.merge(baseline, CoordinatorDelta(11L, Vector(update)), 11L).toOption.get
         image.copy(version = version, shardVersions = image.shardVersions.updated(CoordinatorShard.Allocator, version))
+
       val local = allocated(12L, 1L)
       Using.resource(CoordinatorShardStore(directory, local)) { store =>
         assertEquals(store.repairBaseline(allocated(3L, 2L)), None)

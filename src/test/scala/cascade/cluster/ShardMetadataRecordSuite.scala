@@ -4,6 +4,7 @@ import cascade.protocol.{ByteWriter, ProtocolException}
 import munit.FunSuite
 
 final class ShardMetadataRecordSuite extends FunSuite:
+
   import ShardStorageFixture.*
 
   test("self-contained checkpoints recover original image bytes and delta markers remain small") {

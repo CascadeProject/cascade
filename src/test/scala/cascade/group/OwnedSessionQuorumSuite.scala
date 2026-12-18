@@ -4,9 +4,10 @@ import cascade.cluster.{ClusterNode, CoordinatorRouting}
 import cascade.coordinator.*
 import cascade.fault.FaultCluster
 import cascade.protocol.{ApiKey, ByteCursor, ByteWriter, Errors}
+import munit.FunSuite
+
 import java.io.{DataInputStream, DataOutputStream}
 import java.net.Socket
-import munit.FunSuite
 
 final class OwnedSessionQuorumSuite extends FunSuite:
   test("a non-controller owner expires an idle group but preserves live heartbeats during unrelated quorum writes") {
@@ -41,8 +42,6 @@ final class OwnedSessionQuorumSuite extends FunSuite:
       assert(stored(names.last).members.isEmpty, "unrelated quorum writes kept an abandoned member alive")
     finally cluster.close()
   }
-
-  private final case class Joined(generationId: Int, memberId: String)
 
   private def joinAndSync(node: ClusterNode, group: String): Joined =
     val first = sendJoin(node, group, "")
@@ -132,3 +131,5 @@ final class OwnedSessionQuorumSuite extends FunSuite:
       val length = input.readInt()
       ByteCursor(input.readNBytes(length))
     finally socket.close()
+
+  private final case class Joined(generationId: Int, memberId: String)

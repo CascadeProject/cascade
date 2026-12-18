@@ -1,14 +1,15 @@
 package cascade.group
 
-import cascade.cluster.{ClusterNode, CoordinatorRouting, InternalApi, MetadataStore, ShardStorageFixture}
 import cascade.backup.BackupRestore
+import cascade.cluster.*
 import cascade.coordinator.{CoordinatorKey, CoordinatorProbe, CoordinatorShardStore}
 import cascade.fault.{FaultCluster, FaultSelector}
 import cascade.protocol.{ApiKey, ByteCursor, ByteWriter, Errors}
+import munit.FunSuite
+
 import java.io.{DataInputStream, DataOutputStream}
 import java.net.Socket
 import java.util.concurrent.{CountDownLatch, Executors, TimeUnit, TimeoutException}
-import munit.FunSuite
 
 final class OffsetBatchQuorumSuite extends FunSuite:
   override val munitTimeout = scala.concurrent.duration.Duration(60L, "seconds")
@@ -69,13 +70,19 @@ final class OffsetBatchQuorumSuite extends FunSuite:
       val controller = CoordinatorProbe.controller(cluster.nodes)
       val groups = Iterator.from(0).map(i => s"batch-quorum-$i")
         .filter(group => CoordinatorRouting.owner(CoordinatorKey.group(group).routingKey, cluster.nodes).exists(_.id == controller.id)).take(8).toVector
+
       def parallel(value: Long): Vector[Short] =
         val start = CountDownLatch(1)
-        val results = groups.map(group => executor.submit[Short](() => { start.await(); commit(controller, group, value) }))
+        val results = groups.map(group => executor.submit[Short](() => {
+          start.await();
+          commit(controller, group, value)
+        }))
         start.countDown()
         results.map(_.get(10L, TimeUnit.SECONDS))
+
       def offsets: Map[String, Long] = GroupCodec.decode(CoordinatorProbe.snapshot(controller)._3.coordinator.groupState.toArray)
         .offsets.map(v => v.key.groupId -> v.value.offset).toMap
+
       assertEquals(parallel(1L), Vector.fill(8)(Errors.None))
       val baseline = offsets
       cluster.nodes.filterNot(_.id == controller.id).foreach { node =>
@@ -122,7 +129,10 @@ final class OffsetBatchQuorumSuite extends FunSuite:
       response.readInt()
       val errors = response.readArray {
         response.readString()
-        response.readArray { response.readInt(); response.readShort() }
+        response.readArray {
+          response.readInt();
+          response.readShort()
+        }
       }.flatten
       response.ensureFullyRead()
       require(errors.size == 1, "unexpected partition count")

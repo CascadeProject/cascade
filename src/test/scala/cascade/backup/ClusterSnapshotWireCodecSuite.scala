@@ -1,8 +1,9 @@
 package cascade.backup
 
 import cascade.protocol.{ByteCursor, ProtocolException}
-import java.util.UUID
 import munit.FunSuite
+
+import java.util.UUID
 
 final class ClusterSnapshotWireCodecSuite extends FunSuite:
   private val identity = ClusterSnapshotIdentity(

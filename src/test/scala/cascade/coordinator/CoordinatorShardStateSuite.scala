@@ -7,6 +7,7 @@ import munit.FunSuite
 final class CoordinatorShardStateSuite extends FunSuite:
   private val empty = CoordinatorMetadata.Empty
   private val shards = CoordinatorShardState.payloads(Vector.empty, Vector.empty)
+
   private def delta(ids: Int*): CoordinatorDelta =
     CoordinatorDelta(7L, ids.toVector.map(id => CoordinatorShardUpdate(id, 0L, shards(id))))
 

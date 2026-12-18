@@ -1,21 +1,27 @@
 package cascade.storage
 
 import cascade.broker.{BrokerConfig, KafkaBroker}
-import java.nio.charset.StandardCharsets
-import java.nio.file.Files
-import java.time.Duration
-import java.util.Properties
-import java.util.concurrent.{ExecutionException, TimeUnit}
 import munit.FunSuite
 import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, NewTopic}
 import org.apache.kafka.clients.consumer.{ConsumerConfig, KafkaConsumer}
 import org.apache.kafka.clients.producer.{KafkaProducer, ProducerConfig, ProducerRecord}
 import org.apache.kafka.common.TopicPartition as KafkaTopicPartition
 import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer}
+
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.time.Duration
+import java.util.Properties
+import java.util.concurrent.{ExecutionException, TimeUnit}
 import scala.jdk.CollectionConverters.*
 
 final class StorageLifecycleIntegrationSuite extends FunSuite:
-  private final case class ConsumedRecord(offset: Long, key: Option[Vector[Byte]], value: Vector[Byte])
+  private def createTopic(bootstrap: String, topic: String): Unit =
+    val properties = Properties()
+    properties.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap)
+    val admin = Admin.create(properties)
+    try admin.createTopics(java.util.List.of(NewTopic(topic, 1, 1.toShort))).all().get(10, TimeUnit.SECONDS): Unit
+    finally admin.close(Duration.ofSeconds(5))
 
   test("broker size retention advances the Kafka log start and survives restart") {
     val directory = Files.createTempDirectory("cascade-broker-retention-test")
@@ -163,13 +169,6 @@ final class StorageLifecycleIntegrationSuite extends FunSuite:
       deleteTree(directory)
   }
 
-  private def createTopic(bootstrap: String, topic: String): Unit =
-    val properties = Properties()
-    properties.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap)
-    val admin = Admin.create(properties)
-    try admin.createTopics(java.util.List.of(NewTopic(topic, 1, 1.toShort))).all().get(10, TimeUnit.SECONDS): Unit
-    finally admin.close(Duration.ofSeconds(5))
-
   private def consumeAvailable(bootstrap: String, topic: String): Vector[String] =
     consumeRecords(bootstrap, topic).map(record => String(record.value.toArray, StandardCharsets.UTF_8))
 
@@ -196,6 +195,16 @@ final class StorageLifecycleIntegrationSuite extends FunSuite:
       values.result()
     finally consumer.close()
 
+  private def consumerProperties(bootstrap: String): Properties =
+    val values = Properties()
+    values.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap)
+    values.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, classOf[ByteArrayDeserializer].getName)
+    values.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, classOf[ByteArrayDeserializer].getName)
+    values.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "false")
+    values.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest")
+    values.put(ConsumerConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, "5000")
+    values
+
   private def randomBytes(size: Int, seed: Long): Array[Byte] =
     val bytes = new Array[Byte](size)
     java.util.Random(seed).nextBytes(bytes)
@@ -213,17 +222,9 @@ final class StorageLifecycleIntegrationSuite extends FunSuite:
     values.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, "1000")
     values
 
-  private def consumerProperties(bootstrap: String): Properties =
-    val values = Properties()
-    values.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap)
-    values.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, classOf[ByteArrayDeserializer].getName)
-    values.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, classOf[ByteArrayDeserializer].getName)
-    values.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "false")
-    values.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest")
-    values.put(ConsumerConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, "5000")
-    values
-
   private def deleteTree(root: java.nio.file.Path): Unit =
     val paths = Files.walk(root)
     try paths.iterator().asScala.toVector.sortBy(_.getNameCount).reverse.foreach(Files.deleteIfExists)
     finally paths.close()
+
+  private final case class ConsumedRecord(offset: Long, key: Option[Vector[Byte]], value: Vector[Byte])

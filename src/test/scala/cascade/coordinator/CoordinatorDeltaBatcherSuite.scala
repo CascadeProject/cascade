@@ -1,8 +1,9 @@
 package cascade.coordinator
 
 import cascade.protocol.Errors
-import java.util.concurrent.{CountDownLatch, Executors, TimeUnit}
 import munit.FunSuite
+
+import java.util.concurrent.{CountDownLatch, Executors, TimeUnit}
 
 final class CoordinatorDeltaBatcherSuite extends FunSuite:
   test("coalesces concurrent compatible proposals and accounts retained work") {
@@ -54,7 +55,7 @@ final class CoordinatorDeltaBatcherSuite extends FunSuite:
     val batcher = CoordinatorDeltaBatcher(
       CoordinatorPublicationConfig(maxRequests = 1, maxPendingRequests = 1, lingerMillis = 0L),
       _ => if calls.getAndIncrement() == 0 then throw new java.io.IOException("publication failed")
-           else Vector(Errors.None)
+      else Vector(Errors.None)
     )
     try
       assertEquals(batcher.submit(delta(1)), Errors.CoordinatorNotAvailable)

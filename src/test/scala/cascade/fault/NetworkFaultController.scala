@@ -1,8 +1,9 @@
 package cascade.fault
 
+import cascade.protocol.ByteCursor
+
 import java.net.SocketTimeoutException
 import java.util.concurrent.{CountDownLatch, TimeUnit}
-import cascade.protocol.ByteCursor
 
 final case class PeerCall(sourceId: Int, targetId: Int, apiKey: Short, payload: Vector[Byte])
 
@@ -11,10 +12,10 @@ final case class FaultSelector(sourceId: Int, targetId: Int, apiKey: Option[Shor
     sourceId == call.sourceId && targetId == call.targetId && apiKey.forall(_ == call.apiKey)
 
 final class ArmedFault(
-    triggerMatches: Int,
-    trigger: PeerCall => Boolean,
-    drop: PeerCall => Boolean
-):
+                        triggerMatches: Int,
+                        trigger: PeerCall => Boolean,
+                        drop: PeerCall => Boolean
+                      ):
   require(triggerMatches > 0, "trigger match count must be positive")
   private var matches = 0
   private var armed = false
@@ -30,21 +31,21 @@ final class ArmedFault(
       false
 
 final case class PeerPause(
-    selector: FaultSelector,
-    entered: CountDownLatch,
-    release: CountDownLatch,
-    timeoutMillis: Long
-):
+                            selector: FaultSelector,
+                            entered: CountDownLatch,
+                            release: CountDownLatch,
+                            timeoutMillis: Long
+                          ):
   require(timeoutMillis > 0L, "pause timeout must be positive")
 
 final case class NetworkImpairment(
-    selector: FaultSelector,
-    latencyMillis: Long = 0L,
-    bandwidthBytesPerSecond: Long = 0L,
-    dropEvery: Int = 0,
-    reorderPairs: Boolean = false,
-    reorderTimeoutMillis: Long = 5000L
-):
+                                    selector: FaultSelector,
+                                    latencyMillis: Long = 0L,
+                                    bandwidthBytesPerSecond: Long = 0L,
+                                    dropEvery: Int = 0,
+                                    reorderPairs: Boolean = false,
+                                    reorderTimeoutMillis: Long = 5000L
+                                  ):
   require(latencyMillis >= 0L, "impairment latency cannot be negative")
   require(bandwidthBytesPerSecond >= 0L, "impairment bandwidth cannot be negative")
   require(dropEvery >= 0, "drop interval cannot be negative")
@@ -55,19 +56,19 @@ final case class NetworkImpairment(
   )
 
 final case class NetworkImpairmentSnapshot(
-    matchedCalls: Long,
-    droppedCalls: Long,
-    delayedCalls: Long,
-    reorderedPairs: Long,
-    pendingReorders: Int
-)
+                                            matchedCalls: Long,
+                                            droppedCalls: Long,
+                                            delayedCalls: Long,
+                                            reorderedPairs: Long,
+                                            pendingReorders: Int
+                                          )
 
 private final case class ImpairmentEffect(
-    drop: Boolean,
-    delayMillis: Long,
-    waitForCompletion: Option[(CountDownLatch, Long)],
-    releaseAfterCall: Option[CountDownLatch]
-)
+                                           drop: Boolean,
+                                           delayMillis: Long,
+                                           waitForCompletion: Option[(CountDownLatch, Long)],
+                                           releaseAfterCall: Option[CountDownLatch]
+                                         )
 
 private final class ActiveNetworkImpairment(val config: NetworkImpairment):
   private var matched = 0L
@@ -110,28 +111,17 @@ private final class ActiveNetworkImpairment(val config: NetworkImpairment):
 /** Thread-safe deterministic link control used by the cluster fault-qualification suites. */
 final class NetworkFaultController(maxRecordedCalls: Int = 10000):
   require(maxRecordedCalls >= 0, "recorded call limit must be non-negative")
+  private val releasesAfterCall = ThreadLocal.withInitial[Vector[CountDownLatch]](() => Vector.empty)
   private var blocked = Set.empty[FaultSelector]
   private var observed = Vector.empty[PeerCall]
   private var armedFaults = Vector.empty[ArmedFault]
   private var pauses = Vector.empty[PeerPause]
   private var impairments = Vector.empty[ActiveNetworkImpairment]
-  private val releasesAfterCall = ThreadLocal.withInitial[Vector[CountDownLatch]](() => Vector.empty)
   @volatile private var replyObserver: Option[(PeerCall, Array[Byte]) => Unit] = None
 
   /** Observe or pause a completed RPC after its connection lock has been released. */
   def observeReplies(observer: (PeerCall, Array[Byte]) => Unit): Unit =
     replyObserver = Some(observer)
-
-  private[fault] def afterCall(call: PeerCall, response: ByteCursor): ByteCursor =
-    val releases = releasesAfterCall.get()
-    releasesAfterCall.remove()
-    releases.foreach(_.countDown())
-    replyObserver match
-      case None => response
-      case Some(observer) =>
-        val bytes = response.readBytes(response.remaining)
-        observer(call, bytes)
-        ByteCursor(bytes)
 
   def block(selector: FaultSelector): Unit = synchronized {
     blocked += selector
@@ -182,6 +172,17 @@ final class NetworkFaultController(maxRecordedCalls: Int = 10000):
   }
 
   def calls: Vector[PeerCall] = synchronized(observed)
+
+  private[fault] def afterCall(call: PeerCall, response: ByteCursor): ByteCursor =
+    val releases = releasesAfterCall.get()
+    releasesAfterCall.remove()
+    releases.foreach(_.countDown())
+    replyObserver match
+      case None => response
+      case Some(observer) =>
+        val bytes = response.readBytes(response.remaining)
+        observer(call, bytes)
+        ByteCursor(bytes)
 
   private[fault] def beforeCall(call: PeerCall): Unit =
     val (pause, effects) = synchronized {

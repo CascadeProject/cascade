@@ -2,18 +2,19 @@ package cascade.fault
 
 import cascade.cluster.{InternalApi, MetadataCodec, PeerClient}
 import cascade.protocol.{ApiKey, ByteCursor, ByteWriter, Errors}
+import munit.FunSuite
+import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, NewTopic, RaftVoterEndpoint}
+import org.apache.kafka.clients.consumer.{ConsumerConfig, KafkaConsumer, OffsetAndMetadata}
+import org.apache.kafka.clients.producer.{KafkaProducer, ProducerConfig, ProducerRecord}
+import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer}
+import org.apache.kafka.common.{TopicPartition, Uuid}
+
 import java.io.{BufferedInputStream, BufferedOutputStream, DataInputStream, DataOutputStream}
 import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.time.Duration
 import java.util.Properties
 import java.util.concurrent.TimeUnit
-import munit.FunSuite
-import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, NewTopic, RaftVoterEndpoint}
-import org.apache.kafka.clients.consumer.{ConsumerConfig, KafkaConsumer, OffsetAndMetadata}
-import org.apache.kafka.clients.producer.{KafkaProducer, ProducerConfig, ProducerRecord}
-import org.apache.kafka.common.{TopicPartition, Uuid}
-import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer}
 import scala.jdk.CollectionConverters.*
 
 final class ClusterFaultQualificationSuite extends FunSuite:
@@ -235,6 +236,17 @@ final class ClusterFaultQualificationSuite extends FunSuite:
       assertEquals(result.offset(), expectedOffset)
     finally producer.close(Duration.ofSeconds(5))
 
+  private def producerProperties(bootstrap: String): Properties =
+    val values = Properties()
+    values.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap)
+    values.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, classOf[ByteArraySerializer].getName)
+    values.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, classOf[ByteArraySerializer].getName)
+    values.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "false")
+    values.put(ProducerConfig.ACKS_CONFIG, "all")
+    values.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, "15000")
+    values.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, "3000")
+    values
+
   private def pollValues(consumer: KafkaConsumer[Array[Byte], Array[Byte]], expected: Int): Vector[String] =
     val values = Vector.newBuilder[String]
     var count = 0
@@ -249,11 +261,11 @@ final class ClusterFaultQualificationSuite extends FunSuite:
     result
 
   private def offsetCommitError(
-      bootstrap: String,
-      groupId: String,
-      topicPartition: TopicPartition,
-      offset: Long
-  ): Short =
+                                 bootstrap: String,
+                                 groupId: String,
+                                 topicPartition: TopicPartition,
+                                 offset: Long
+                               ): Short =
     val endpoint = bootstrap.split(':')
     val socket = Socket(endpoint(0), endpoint(1).toInt)
     try
@@ -326,16 +338,6 @@ final class ClusterFaultQualificationSuite extends FunSuite:
       error
     finally socket.close()
 
-  private def metadataFromCommit(call: PeerCall): Option[cascade.cluster.ClusterMetadata] =
-    try
-      val cursor = ByteCursor(call.payload.toArray)
-      cursor.readLong()
-      cursor.readInt()
-      val metadata = MetadataCodec.decode(cursor.readByteArray())
-      cursor.ensureFullyRead()
-      Some(metadata)
-    catch case _: Throwable => None
-
   private def armStabilizationFault(cluster: FaultCluster, controller: Int): ArmedFault =
     val armed = ArmedFault(
       triggerMatches = 2,
@@ -348,21 +350,20 @@ final class ClusterFaultQualificationSuite extends FunSuite:
     cluster.faults.arm(armed)
     armed
 
-  private def metadataSnapshot(node: cascade.cluster.ClusterNode): cascade.cluster.ClusterMetadata =
-    val peer = PeerClient()
+  private def metadataFromCommit(call: PeerCall): Option[cascade.cluster.ClusterMetadata] =
     try
-      val response = peer.call(node, InternalApi.MetadataSnapshot, Array.emptyByteArray, 1000)
-      response.readLong()
-      response.readInt()
-      val metadata = MetadataCodec.decode(response.readByteArray())
-      response.ensureFullyRead()
-      metadata
-    finally peer.close()
+      val cursor = ByteCursor(call.payload.toArray)
+      cursor.readLong()
+      cursor.readInt()
+      val metadata = MetadataCodec.decode(cursor.readByteArray())
+      cursor.ensureFullyRead()
+      Some(metadata)
+    catch case _: Throwable => None
 
   private def awaitControllerNodes(
-      nodes: Vector[cascade.cluster.ClusterNode],
-      excluded: Option[Int]
-  ): Int =
+                                    nodes: Vector[cascade.cluster.ClusterNode],
+                                    excluded: Option[Int]
+                                  ): Int =
     val deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos
     var controller = -1
     while (controller < 0 || excluded.contains(controller)) && System.nanoTime() < deadline do
@@ -386,7 +387,7 @@ final class ClusterFaultQualificationSuite extends FunSuite:
     val deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos
     var membership: Option[cascade.cluster.QuorumMembership] = None
     while membership.forall(value => value.isJoint || value.currentVoters.map(_.id).toSet != expected) &&
-        System.nanoTime() < deadline
+      System.nanoTime() < deadline
     do
       try membership = metadataSnapshot(node).membership
       catch case _: Throwable => membership = None
@@ -416,11 +417,11 @@ final class ClusterFaultQualificationSuite extends FunSuite:
     assertEquals(actual, expected)
 
   private def awaitSnapshotInSyncReplicas(
-      node: cascade.cluster.ClusterNode,
-      topic: String,
-      partition: Int,
-      expected: Set[Int]
-  ): Unit =
+                                           node: cascade.cluster.ClusterNode,
+                                           topic: String,
+                                           partition: Int,
+                                           expected: Set[Int]
+                                         ): Unit =
     val deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos
     var actual = Set.empty[Int]
     while actual != expected && System.nanoTime() < deadline do
@@ -432,6 +433,17 @@ final class ClusterFaultQualificationSuite extends FunSuite:
       catch case _: Throwable => actual = Set.empty
       if actual != expected then Thread.sleep(100L)
     assertEquals(actual, expected)
+
+  private def metadataSnapshot(node: cascade.cluster.ClusterNode): cascade.cluster.ClusterMetadata =
+    val peer = PeerClient()
+    try
+      val response = peer.call(node, InternalApi.MetadataSnapshot, Array.emptyByteArray, 1000)
+      response.readLong()
+      response.readInt()
+      val metadata = MetadataCodec.decode(response.readByteArray())
+      response.ensureFullyRead()
+      metadata
+    finally peer.close()
 
   private def awaitVoters(admin: Admin, expected: Set[Int]): Unit =
     val deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos
@@ -469,15 +481,12 @@ final class ClusterFaultQualificationSuite extends FunSuite:
     values.put(AdminClientConfig.REQUEST_TIMEOUT_MS_CONFIG, "3000")
     values
 
-  private def producerProperties(bootstrap: String): Properties =
-    val values = Properties()
-    values.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap)
-    values.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, classOf[ByteArraySerializer].getName)
-    values.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, classOf[ByteArraySerializer].getName)
-    values.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "false")
-    values.put(ProducerConfig.ACKS_CONFIG, "all")
-    values.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, "15000")
-    values.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, "3000")
+  private def groupConsumerProperties(bootstrap: String, groupId: String): Properties =
+    val values = consumerProperties(bootstrap)
+    values.put(ConsumerConfig.GROUP_ID_CONFIG, groupId)
+    values.put("group.protocol", "classic")
+    values.put(ConsumerConfig.SESSION_TIMEOUT_MS_CONFIG, "6000")
+    values.put(ConsumerConfig.HEARTBEAT_INTERVAL_MS_CONFIG, "1000")
     values
 
   private def consumerProperties(bootstrap: String): Properties =
@@ -489,12 +498,4 @@ final class ClusterFaultQualificationSuite extends FunSuite:
     values.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest")
     values.put(ConsumerConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, "10000")
     values.put(ConsumerConfig.REQUEST_TIMEOUT_MS_CONFIG, "3000")
-    values
-
-  private def groupConsumerProperties(bootstrap: String, groupId: String): Properties =
-    val values = consumerProperties(bootstrap)
-    values.put(ConsumerConfig.GROUP_ID_CONFIG, groupId)
-    values.put("group.protocol", "classic")
-    values.put(ConsumerConfig.SESSION_TIMEOUT_MS_CONFIG, "6000")
-    values.put(ConsumerConfig.HEARTBEAT_INTERVAL_MS_CONFIG, "1000")
     values

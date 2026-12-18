@@ -1,16 +1,17 @@
 package cascade.qualification
 
-import java.nio.ByteBuffer
-import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
-import java.time.Duration
-import java.util.{Collections, Properties}
-import java.util.concurrent.TimeUnit
 import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, NewTopic}
 import org.apache.kafka.clients.consumer.{CloseOptions, ConsumerConfig, KafkaConsumer, OffsetAndMetadata}
 import org.apache.kafka.clients.producer.{KafkaProducer, ProducerConfig, ProducerRecord}
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer}
+
+import java.nio.ByteBuffer
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.time.Duration
+import java.util.concurrent.TimeUnit
+import java.util.{Collections, Properties}
 import scala.jdk.CollectionConverters.*
 
 /** Kafka-bound exactness probe used by the external-object-store restore drill. */
@@ -34,7 +35,7 @@ object DisasterRecoveryLedger:
 
     mode match
       case "produce" => produceAndCommit(bootstrap, topic, group, count)
-      case "verify"  => verifyRecovered(bootstrap, topic, group, count)
+      case "verify" => verifyRecovered(bootstrap, topic, group, count)
 
   private def produceAndCommit(bootstrap: String, topic: String, group: String, count: Int): Unit =
     val admin = Admin.create(adminProperties(bootstrap))
@@ -83,12 +84,12 @@ object DisasterRecoveryLedger:
     )
 
   private def consumeExact(
-      bootstrap: String,
-      topic: String,
-      group: String,
-      count: Int,
-      commit: Boolean
-  ): String =
+                            bootstrap: String,
+                            topic: String,
+                            group: String,
+                            count: Int,
+                            commit: Boolean
+                          ): String =
     val consumer = KafkaConsumer[Array[Byte], Array[Byte]](consumerProperties(bootstrap, group))
     val partition = TopicPartition(topic, 0)
     val digest = MessageDigest.getInstance("SHA-256")
@@ -127,7 +128,9 @@ object DisasterRecoveryLedger:
     digest.update(value)
 
   private def key(index: Int): Array[Byte] = f"dr-key-$index%08d".getBytes(StandardCharsets.UTF_8)
+
   private def value(index: Int): Array[Byte] = f"dr-value-$index%08d".getBytes(StandardCharsets.UTF_8)
+
   private def hex(bytes: Array[Byte]): String = bytes.map(value => f"${value & 0xff}%02x").mkString
 
   private def adminProperties(bootstrap: String): Properties =

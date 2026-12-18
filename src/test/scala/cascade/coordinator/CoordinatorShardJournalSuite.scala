@@ -1,7 +1,8 @@
 package cascade.coordinator
 
-import java.nio.file.{Files, StandardOpenOption}
 import munit.FunSuite
+
+import java.nio.file.{Files, StandardOpenOption}
 import scala.util.Using
 
 final class CoordinatorShardJournalSuite extends FunSuite:

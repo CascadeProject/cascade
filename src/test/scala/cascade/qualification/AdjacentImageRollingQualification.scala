@@ -1,8 +1,7 @@
 package cascade.qualification
 
 import java.net.ServerSocket
-import java.time.Duration
-import java.time.Instant
+import java.time.{Duration, Instant}
 import java.util.UUID
 import scala.collection.mutable.ArrayBuffer
 
@@ -113,19 +112,19 @@ object AdjacentImageRollingQualification:
       cluster.close()
 
   private def reportFor(
-      status: String,
-      startedAt: Instant,
-      startedNanos: Long,
-      baseline: ReleaseImage,
-      candidate: ReleaseImage,
-      traffic: AdjacentImageRollingTraffic | Null,
-      leaderTransitionNode: Int,
-      rollbackBeforeUpgrade: Boolean,
-      compatibleDowngradeAfterUpgrade: Boolean,
-      exactRecovery: Boolean,
-      phases: Vector[String],
-      error: Option[String]
-  ): AdjacentImageRollingReport =
+                         status: String,
+                         startedAt: Instant,
+                         startedNanos: Long,
+                         baseline: ReleaseImage,
+                         candidate: ReleaseImage,
+                         traffic: AdjacentImageRollingTraffic | Null,
+                         leaderTransitionNode: Int,
+                         rollbackBeforeUpgrade: Boolean,
+                         compatibleDowngradeAfterUpgrade: Boolean,
+                         exactRecovery: Boolean,
+                         phases: Vector[String],
+                         error: Option[String]
+                       ): AdjacentImageRollingReport =
     AdjacentImageRollingReport(
       status,
       startedAt,

@@ -4,11 +4,11 @@ import cascade.cluster.{ClusterNode, InternalApi, PeerCapabilities, PeerTranspor
 import cascade.protocol.ByteCursor
 
 final class FaultInjectingPeerTransport(
-    localNodeId: Int,
-    faults: NetworkFaultController,
-    delegate: PeerTransport,
-    advertisedCapabilities: Option[PeerCapabilities] = None
-) extends PeerTransport:
+                                         localNodeId: Int,
+                                         faults: NetworkFaultController,
+                                         delegate: PeerTransport,
+                                         advertisedCapabilities: Option[PeerCapabilities] = None
+                                       ) extends PeerTransport:
   override def call(node: ClusterNode, apiKey: Short, payload: Array[Byte], timeoutMillis: Int): ByteCursor =
     val call = PeerCall(localNodeId, node.id, apiKey, payload.toVector)
     faults.beforeCall(call)

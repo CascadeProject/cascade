@@ -1,6 +1,7 @@
 package cascade.security
 
 import com.sun.net.httpserver.{HttpsConfigurator, HttpsServer}
+
 import java.net.InetSocketAddress
 import java.net.http.HttpClient
 import java.nio.charset.StandardCharsets

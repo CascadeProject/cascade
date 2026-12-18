@@ -3,34 +3,35 @@ package cascade.performance
 import cascade.broker.{BrokerConfig, KafkaBroker}
 import cascade.storage.FlushPolicy
 import com.sun.management.OperatingSystemMXBean
-import java.lang.management.ManagementFactory
-import java.nio.charset.StandardCharsets
-import java.nio.file.{Files, Path, StandardCopyOption}
-import java.time.Duration
-import java.util.{Properties, Random}
-import java.util.concurrent.atomic.{AtomicLong, AtomicLongArray, AtomicReference}
-import java.util.concurrent.{Callable, CountDownLatch, Executors, TimeUnit}
 import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, NewTopic}
 import org.apache.kafka.clients.consumer.{ConsumerConfig, KafkaConsumer}
 import org.apache.kafka.clients.producer.{KafkaProducer, ProducerConfig, ProducerRecord}
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer}
+
+import java.lang.management.ManagementFactory
+import java.nio.charset.StandardCharsets
+import java.nio.file.{Files, Path, StandardCopyOption}
+import java.time.Duration
+import java.util.concurrent.atomic.{AtomicLong, AtomicLongArray, AtomicReference}
+import java.util.concurrent.{Callable, CountDownLatch, Executors, TimeUnit}
+import java.util.{Properties, Random}
 import scala.jdk.CollectionConverters.*
 
 final case class LoadConfig(
-    records: Int = 1_000_000,
-    payloadBytes: Int = 1024,
-    partitions: Int = 8,
-    producers: Int = 4,
-    consumers: Int = 4,
-    compression: String = "lz4",
-    segmentBytes: Long = 256L * 1024 * 1024,
-    flushPolicy: FlushPolicy = FlushPolicy.Periodic,
-    flushIntervalMillis: Long = 1000L,
-    flushBytes: Long = 64L * 1024 * 1024,
-    report: Option[Path] = None,
-    keepData: Boolean = false
-):
+                             records: Int = 1_000_000,
+                             payloadBytes: Int = 1024,
+                             partitions: Int = 8,
+                             producers: Int = 4,
+                             consumers: Int = 4,
+                             compression: String = "lz4",
+                             segmentBytes: Long = 256L * 1024 * 1024,
+                             flushPolicy: FlushPolicy = FlushPolicy.Periodic,
+                             flushIntervalMillis: Long = 1000L,
+                             flushBytes: Long = 64L * 1024 * 1024,
+                             report: Option[Path] = None,
+                             keepData: Boolean = false
+                           ):
   require(records > 0, "records must be positive")
   require(payloadBytes > 0, "payload bytes must be positive")
   require(partitions > 0, "partitions must be positive")
@@ -57,19 +58,20 @@ object LoadConfig:
       case "--report" :: value :: tail => loop(tail, config.copy(report = Some(Path.of(value))))
       case "--keep-data" :: tail => loop(tail, config.copy(keepData = true))
       case option :: _ => throw IllegalArgumentException(s"unknown or incomplete option: $option")
+
     loop(arguments.toList, LoadConfig())
 
 private final case class RuntimeSnapshot(cpuNanos: Long, gcCount: Long, gcMillis: Long)
 
 private final case class PhaseResult(
-    elapsedSeconds: Double,
-    recordsPerSecond: Double,
-    mebibytesPerSecond: Double,
-    cpuCores: Double,
-    machineCpuPercent: Double,
-    gcCollections: Long,
-    gcMillis: Long
-)
+                                      elapsedSeconds: Double,
+                                      recordsPerSecond: Double,
+                                      mebibytesPerSecond: Double,
+                                      cpuCores: Double,
+                                      machineCpuPercent: Double,
+                                      gcCollections: Long,
+                                      gcMillis: Long
+                                    )
 
 private final class LatencyHistogram:
   private val upperBoundsMicros = Array[Long](250, 500, 1_000, 2_000, 5_000, 10_000, 20_000, 50_000, 100_000, 250_000, 500_000, 1_000_000, 2_000_000, 5_000_000, Long.MaxValue)
@@ -95,12 +97,12 @@ private final class LatencyHistogram:
       index += 1
     "n/a"
 
-  def maxMillis: Double = maximum.get() / 1000.0
-
   private def formatBound(micros: Long): String =
     if micros == Long.MaxValue then ">5000ms"
     else if micros < 1000 then s"<=${micros}us"
     else s"<=${micros / 1000.0}ms"
+
+  def maxMillis: Double = maximum.get() / 1000.0
 
 private final class HeapSampler extends AutoCloseable:
   private val peakBytes = AtomicLong(0)
@@ -229,6 +231,31 @@ object LoadTest:
       executor.shutdownNow(): Unit
       executor.awaitTermination(30, TimeUnit.SECONDS): Unit
 
+  private def producerProperties(bootstrapServers: String, compression: String): Properties =
+    val properties = Properties()
+    properties.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers)
+    properties.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, classOf[ByteArraySerializer].getName)
+    properties.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, classOf[ByteArraySerializer].getName)
+    properties.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "false")
+    properties.put(ProducerConfig.ACKS_CONFIG, "all")
+    properties.put(ProducerConfig.COMPRESSION_TYPE_CONFIG, compression)
+    properties.put(ProducerConfig.BATCH_SIZE_CONFIG, (128 * 1024).toString)
+    properties.put(ProducerConfig.LINGER_MS_CONFIG, "5")
+    properties.put(ProducerConfig.BUFFER_MEMORY_CONFIG, (256L * 1024 * 1024).toString)
+    properties.put(ProducerConfig.MAX_BLOCK_MS_CONFIG, "300000")
+    properties.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, "300000")
+    properties.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, "120000")
+    properties.put("enable.metrics.push", "false")
+    properties
+
+  private def payloadPool(payloadBytes: Int): Array[Array[Byte]] =
+    val random = new Random(0xCA5CADEL)
+    Array.fill(4096) {
+      val payload = new Array[Byte](payloadBytes)
+      random.nextBytes(payload)
+      payload
+    }
+
   private def consume(bootstrapServers: String, config: LoadConfig): Long =
     val workerCount = math.min(config.consumers, config.partitions)
     val executor = Executors.newFixedThreadPool(workerCount)
@@ -270,23 +297,6 @@ object LoadTest:
       executor.shutdownNow(): Unit
       executor.awaitTermination(30, TimeUnit.SECONDS): Unit
 
-  private def producerProperties(bootstrapServers: String, compression: String): Properties =
-    val properties = Properties()
-    properties.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers)
-    properties.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, classOf[ByteArraySerializer].getName)
-    properties.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, classOf[ByteArraySerializer].getName)
-    properties.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "false")
-    properties.put(ProducerConfig.ACKS_CONFIG, "all")
-    properties.put(ProducerConfig.COMPRESSION_TYPE_CONFIG, compression)
-    properties.put(ProducerConfig.BATCH_SIZE_CONFIG, (128 * 1024).toString)
-    properties.put(ProducerConfig.LINGER_MS_CONFIG, "5")
-    properties.put(ProducerConfig.BUFFER_MEMORY_CONFIG, (256L * 1024 * 1024).toString)
-    properties.put(ProducerConfig.MAX_BLOCK_MS_CONFIG, "300000")
-    properties.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, "300000")
-    properties.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, "120000")
-    properties.put("enable.metrics.push", "false")
-    properties
-
   private def consumerProperties(bootstrapServers: String): Properties =
     val properties = Properties()
     properties.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers)
@@ -302,14 +312,6 @@ object LoadTest:
     properties.put(ConsumerConfig.REQUEST_TIMEOUT_MS_CONFIG, "120000")
     properties.put("enable.metrics.push", "false")
     properties
-
-  private def payloadPool(payloadBytes: Int): Array[Array[Byte]] =
-    val random = new Random(0xCA5CADEL)
-    Array.fill(4096) {
-      val payload = new Array[Byte](payloadBytes)
-      random.nextBytes(payload)
-      payload
-    }
 
   private def recordsInPartition(records: Int, partitions: Int, partition: Int): Long =
     if partition >= records then 0L else ((records - 1L - partition) / partitions) + 1L
@@ -349,19 +351,19 @@ object LoadTest:
     finally paths.close()
 
   private def writeReport(
-      path: Path,
-      config: LoadConfig,
-      produce: PhaseResult,
-      consume: PhaseResult,
-      acknowledgementMaxMillis: Double,
-      storedBytes: Long,
-      forceOperations: Long,
-      forcedBytes: Long,
-      forceNanos: Long,
-      pendingBytes: Long,
-      consumedRecords: Long,
-      peakHeapMebibytes: Double
-  ): Unit =
+                           path: Path,
+                           config: LoadConfig,
+                           produce: PhaseResult,
+                           consume: PhaseResult,
+                           acknowledgementMaxMillis: Double,
+                           storedBytes: Long,
+                           forceOperations: Long,
+                           forcedBytes: Long,
+                           forceNanos: Long,
+                           pendingBytes: Long,
+                           consumedRecords: Long,
+                           peakHeapMebibytes: Double
+                         ): Unit =
     val absolute = path.toAbsolutePath.normalize()
     Option(absolute.getParent).foreach(Files.createDirectories(_))
     val json =
@@ -384,7 +386,7 @@ object LoadTest:
 
   private def jsonString(value: String): String =
     val escaped = value.flatMap {
-      case '"'  => "\\\""
+      case '"' => "\\\""
       case '\\' => "\\\\"
       case '\n' => "\\n"
       case '\r' => "\\r"

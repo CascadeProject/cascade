@@ -1,7 +1,8 @@
 package cascade.cluster
 
-import java.nio.file.Files
 import munit.FunSuite
+
+import java.nio.file.Files
 
 final class MetadataPublicationFailureSuite extends FunSuite:
   test("a checkpoint failure after publication fences retries until recovery") {

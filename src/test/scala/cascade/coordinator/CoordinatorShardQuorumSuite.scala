@@ -1,14 +1,15 @@
 package cascade.coordinator
 
 import cascade.cluster.{ClusterNode, CoordinatorMetadata, QuorumMembership}
-import cascade.delivery.{CompletedTransaction, DeliveryImage, DeliveryReadView, DeliveryShardCodec, TransactionRange}
-import cascade.group.{CommittedOffset, GroupCodec, GroupImage, GroupOffsetKey, GroupShardCodec, OffsetCommitValue}
+import cascade.delivery.*
+import cascade.group.*
 import cascade.protocol.Errors
 import cascade.storage.{RecordBatchMetadata, TopicPartition}
-import java.nio.file.Files
-import java.util.concurrent.{CountDownLatch, Executors, TimeUnit}
-import java.util.concurrent.atomic.AtomicReference
 import munit.FunSuite
+
+import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.{CountDownLatch, Executors, TimeUnit}
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
 
@@ -78,16 +79,19 @@ final class CoordinatorShardQuorumSuite extends FunSuite:
     val shard = CoordinatorShard.transaction(id)
     val aborted = CompletedTransaction(id, 1L, 0, false, true, Vector(TransactionRange("events", 0, 492L, 492L)), Vector.empty)
     val committed = aborted.copy(committed = true, ranges = Vector(TransactionRange("events", 0, 493L, 496L)))
+
     def delta(base: Long, outcomes: CompletedTransaction*): CoordinatorDelta =
       val image = DeliveryImage.Empty.copy(completedTransactions = outcomes.toVector)
       val payload = DeliveryShardCodec.split(image)(shard - CoordinatorShard.Buckets)
       CoordinatorDelta(10L, Vector(CoordinatorShardUpdate(shard, base, payload)))
+
     def checkVisibility(metadata: CoordinatorMetadata): Unit =
       val view = DeliveryReadView.from(metadata.deliveryImage)
       val partition = TopicPartition("events", 0)
       val batch = RecordBatchMetadata(493L, 496L, 1L, 0, 1, 4, 4, true, false, 0L, 0)
       assert(view.visible(partition, batch), "committed batch is still invisible on the rejoined voter")
       assert(!view.visible(partition, batch.copy(baseOffset = 492L, lastOffset = 492L, recordCount = 1)))
+
     try
       try
         assert(voters(1).commit(delta(0L, aborted)))
@@ -113,8 +117,10 @@ final class CoordinatorShardQuorumSuite extends FunSuite:
     var voters = expanded
     var term = 10L
     var installed = Vector.empty[CoordinatorMetadata]
+
     def image(offset: Long): CoordinatorMetadata =
       CoordinatorShardState.merge(CoordinatorMetadata.Empty, groupDelta("repair", offset, 10L), 10L).toOption.get
+
     val next = image(17L)
     var replies = Map(2 -> next, 99 -> next)
     var duringQuery: () => Unit = () => ()
@@ -135,6 +141,7 @@ final class CoordinatorShardQuorumSuite extends FunSuite:
         assertEquals(repair.resolvePending(), 0)
         assert(installed.isEmpty)
         assertEquals(repair.metadata, CoordinatorMetadata.Empty)
+
       rejected() // Node 99 cannot count towards a majority.
       replies = Map(2 -> next, 3 -> image(18L))
       rejected()
@@ -297,11 +304,11 @@ final class CoordinatorShardQuorumSuite extends FunSuite:
     CoordinatorDelta(term, Vector(CoordinatorShardUpdate(shard, 0L, GroupShardCodec.split(image)(shard))))
 
   private final case class QuorumFixture(
-      clusterNodes: Vector[ClusterNode],
-      failedNodes: Set[Int] = Set.empty,
-      prepareBarrier: Option[(CountDownLatch, CountDownLatch)] = None,
-      finalizeBarrier: Option[(CountDownLatch, CountDownLatch)] = None
-  ):
+                                          clusterNodes: Vector[ClusterNode],
+                                          failedNodes: Set[Int] = Set.empty,
+                                          prepareBarrier: Option[(CountDownLatch, CountDownLatch)] = None,
+                                          finalizeBarrier: Option[(CountDownLatch, CountDownLatch)] = None
+                                        ):
     val stores: Vector[CoordinatorShardStore] = clusterNodes.map(node =>
       CoordinatorShardStore(Files.createTempDirectory(s"cascade-quorum-${node.id}"), CoordinatorMetadata.Empty)
     )
@@ -337,15 +344,15 @@ final class CoordinatorShardQuorumSuite extends FunSuite:
       (targets, transactionId) => targets.map(node => node.id -> stores(node.id - 1).transactionStatus(transactionId)).toMap
     )
 
-    def closeRemotes(): Unit = stores.drop(1).foreach(_.close())
-
     private def apply(store: CoordinatorShardStore, record: CoordinatorQuorumRecord): Short = record.phase match
       case CoordinatorQuorumPhase.Prepare => store.prepare(record.transactionId, record.delta.get, 10L)
-      case CoordinatorQuorumPhase.Decide  => store.decide(record.transactionId)
-      case CoordinatorQuorumPhase.Commit  => store.commitDecision(record.transactionId, record.certificate.get)
+      case CoordinatorQuorumPhase.Decide => store.decide(record.transactionId)
+      case CoordinatorQuorumPhase.Commit => store.commitDecision(record.transactionId, record.certificate.get)
       case CoordinatorQuorumPhase.Recover => store.recoverCertified(record.transactionId, record.delta.get, record.certificate.get)
       case CoordinatorQuorumPhase.Checkpoint => Errors.InvalidRequest
       case CoordinatorQuorumPhase.Finalize => store.finalizeTransaction(record.transactionId).fold(identity, _ => Errors.None)
       case CoordinatorQuorumPhase.Abort =>
         store.abort(record.transactionId)
         Errors.None
+
+    def closeRemotes(): Unit = stores.drop(1).foreach(_.close())

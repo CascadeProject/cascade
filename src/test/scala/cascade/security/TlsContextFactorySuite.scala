@@ -1,9 +1,10 @@
 package cascade.security
 
+import munit.FunSuite
+
 import java.io.RandomAccessFile
 import java.nio.file.Files
 import javax.net.ssl.SSLServerSocket
-import munit.FunSuite
 
 final class TlsContextFactorySuite extends FunSuite:
   test("builds a server context from a PKCS12 key store") {

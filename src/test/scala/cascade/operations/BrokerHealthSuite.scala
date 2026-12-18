@@ -72,11 +72,11 @@ class BrokerHealthSuite extends munit.FunSuite:
   }
 
   private def snapshot(
-      running: Boolean = true,
-      brokerFenced: Boolean = false,
-      pendingFlushBytes: Long = 0L,
-      usableDiskBytes: Long = 1024L
-  ): BrokerMetricsSnapshot =
+                        running: Boolean = true,
+                        brokerFenced: Boolean = false,
+                        pendingFlushBytes: Long = 0L,
+                        usableDiskBytes: Long = 1024L
+                      ): BrokerMetricsSnapshot =
     BrokerMetricsSnapshot(
       nodeId = 1,
       uptimeMillis = 1L,

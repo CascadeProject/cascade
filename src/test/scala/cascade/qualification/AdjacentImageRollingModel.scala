@@ -4,29 +4,17 @@ import java.nio.file.{Path, Paths}
 import java.time.Duration
 
 private[qualification] final case class ReleaseImage(
-    reference: String,
-    imageId: String,
-    version: String,
-    revision: String,
-    created: String
-)
+                                                      reference: String,
+                                                      imageId: String,
+                                                      version: String,
+                                                      revision: String,
+                                                      created: String
+                                                    )
 
 private[qualification] object ReleaseImage:
   private val InspectFormat =
     "{{.Id}}\t{{.Config.User}}\t{{json .Config.Labels}}\t" +
       "{{if .Config.Healthcheck}}health{{else}}missing{{end}}"
-
-  private def label(labels: String, name: String): String =
-    val prefix = s"\"$name\":\""
-    val start = labels.indexOf(prefix)
-    require(start >= 0, s"release image label $name is missing")
-    require(labels.indexOf(prefix, start + prefix.length) < 0, s"release image label $name is duplicated")
-    val valueStart = start + prefix.length
-    val valueEnd = labels.indexOf('"', valueStart)
-    require(valueEnd >= valueStart, s"release image label $name is malformed")
-    val value = labels.substring(valueStart, valueEnd)
-    require(!value.contains('\\'), s"release image label $name contains unsupported escaping")
-    value
 
   def inspect(docker: DockerCli, reference: String, expectedVersion: String): ReleaseImage =
     require(reference.nonEmpty, "release image reference must not be empty")
@@ -50,17 +38,29 @@ private[qualification] object ReleaseImage:
     require(health == "health", "release image health check is missing")
     ReleaseImage(reference, imageId, version, revision, created)
 
+  private def label(labels: String, name: String): String =
+    val prefix = s"\"$name\":\""
+    val start = labels.indexOf(prefix)
+    require(start >= 0, s"release image label $name is missing")
+    require(labels.indexOf(prefix, start + prefix.length) < 0, s"release image label $name is duplicated")
+    val valueStart = start + prefix.length
+    val valueEnd = labels.indexOf('"', valueStart)
+    require(valueEnd >= valueStart, s"release image label $name is malformed")
+    val value = labels.substring(valueStart, valueEnd)
+    require(!value.contains('\\'), s"release image label $name contains unsupported escaping")
+    value
+
 final case class AdjacentImageRollingConfig(
-    baselineImage: String,
-    candidateImage: String,
-    baselineVersion: String,
-    candidateVersion: String,
-    reportPath: Path,
-    recordsPerPhase: Int = 25,
-    transitionRecords: Int = 1000,
-    dockerExecutable: String = "docker",
-    keepResources: Boolean = false
-):
+                                             baselineImage: String,
+                                             candidateImage: String,
+                                             baselineVersion: String,
+                                             candidateVersion: String,
+                                             reportPath: Path,
+                                             recordsPerPhase: Int = 25,
+                                             transitionRecords: Int = 1000,
+                                             dockerExecutable: String = "docker",
+                                             keepResources: Boolean = false
+                                           ):
   require(baselineImage.nonEmpty && candidateImage.nonEmpty, "rolling images must not be empty")
   require(baselineVersion.matches("[0-9]+\\.[0-9]+\\.[0-9]+"), "invalid baseline version")
   require(candidateVersion.matches("[0-9]+\\.[0-9]+\\.[0-9]+"), "invalid candidate version")
@@ -88,7 +88,9 @@ object AdjacentImageRollingConfig:
       "records-per-phase", "transition-records", "docker"
     )
     require(options.keySet.subsetOf(allowed), "unknown adjacent-image option")
+
     def required(name: String): String = options.getOrElse(name, throw IllegalArgumentException(s"missing --$name"))
+
     AdjacentImageRollingConfig(
       required("baseline-image"),
       required("candidate-image"),

@@ -1,9 +1,10 @@
 package cascade.security
 
+import munit.FunSuite
+
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.util.Arrays
-import munit.FunSuite
 
 final class CredentialFileSuite extends FunSuite:
   test("loads salted PBKDF2 credentials and verifies passwords in constant time") {

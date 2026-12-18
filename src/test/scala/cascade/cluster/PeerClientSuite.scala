@@ -1,7 +1,8 @@
 package cascade.cluster
 
 import cascade.protocol.ByteCursor
-import cascade.security.{PeerSecurityConfig, PeerSecurityProtocol, ReloadableTlsContext, SecurityTestSupport, TlsClientAuth, TlsConfig, TlsContextFactory}
+import cascade.security.*
+
 import java.io.{DataInputStream, DataOutputStream}
 import java.net.{InetAddress, ServerSocket}
 import java.nio.file.{Files, StandardCopyOption}
@@ -15,8 +16,10 @@ final class PeerClientSuite extends munit.FunSuite:
     val client = PeerClient()
     val target = ClusterNode(1, "127.0.0.1", server.getLocalPort)
     val executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()
+
     def call(api: Short) = executor.submit[Unit](() =>
       client.call(target, api, Array.emptyByteArray, 5000).ensureFullyRead())
+
     def respond(socket: java.net.Socket, api: Short): Unit =
       socket.setSoTimeout(3000)
       val input = DataInputStream(socket.getInputStream)
@@ -27,6 +30,7 @@ final class PeerClientSuite extends munit.FunSuite:
       output.writeInt(4)
       output.writeInt(frame.readInt())
       output.flush()
+
     try
       val force = call(InternalApi.CoordinatorShardPrepare)
       val shard = server.accept()
@@ -234,12 +238,14 @@ object PeerProgressProbe:
               output.flush()
           finally socket.close()
       )
+
       def ping(value: Int): Int =
         val payload = cascade.protocol.ByteWriter().writeInt(value).result()
         val response = client.call(node, InternalApi.Ping, payload, 3000)
         val result = response.readInt()
         response.ensureFullyRead()
         result
+
       workers.submit[Unit](() =>
         try
           ping(0)

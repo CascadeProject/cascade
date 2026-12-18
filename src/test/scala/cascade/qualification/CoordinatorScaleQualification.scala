@@ -1,67 +1,62 @@
 package cascade.qualification
 
-import cascade.coordinator.CoordinatorProbe
-import cascade.coordinator.CoordinatorPublicationConfig
+import cascade.coordinator.{CoordinatorProbe, CoordinatorPublicationConfig}
 import cascade.fault.FaultCluster
 import cascade.group.OffsetBatchConfig
-import java.nio.file.{Files, Path}
-import java.time.Duration
-import java.time.Instant
-import java.util.Properties
-import java.util.concurrent.{Callable, Executors, TimeUnit}
-import java.util.concurrent.atomic.AtomicInteger
 import org.apache.kafka.clients.consumer.{KafkaConsumer, OffsetAndMetadata}
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.serialization.ByteArrayDeserializer
+
+import java.nio.file.{Files, Path}
+import java.time.{Duration, Instant}
+import java.util.Properties
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.{Callable, Executors, TimeUnit}
 import scala.jdk.CollectionConverters.*
 
 final case class CoordinatorScaleReport(
-    groups: Int, concurrency: Int, rounds: Int, verified: Int, writes: Int,
-    seconds: Double, p50Millis: Double, p95Millis: Double, p99Millis: Double,
-    checkpointAttempts: Long, checkpointFailures: Long, deltaBytes: Long, fullImageBytes: Long,
-    owners: Vector[Int], controllerFailover: Boolean, restartRecovery: Boolean,
-    revision: String, startedAt: Instant,
-    journalDeltaBytes: Long, journalFullBytes: Long, journalCheckpointBytes: Long,
-    replicationDeltaBytes: Long, replicationFullBytes: Long, replicationFallbacks: Long,
-    clientLifecycle: String = "churn", clientsCreated: Int = 0, warmupSeconds: Double = 0d,
-    objectWrittenBytes: Long = 0L, objectsWritten: Long = 0L, objectsReused: Long = 0L,
-    objectReclaimedBytes: Long = 0L, objectStoredBytes: Long = 0L,
-    maxConnectionsPerIp: Int = 1000, rejectedConnections: Long = 0L,
-    batchMaxRequests: Int = 64, batchLingerMillis: Long = 2L,
-    batches: Long = 0L, batchedRequests: Long = 0L, batchFailed: Long = 0L,
-    batchRejected: Long = 0L, batchPeakRequests: Int = 0, batchPeakBytes: Long = 0L,
-    snapshotEncodedShards: Long = 0L, snapshotReusedShards: Long = 0L,
-    snapshotEncodedBytes: Long = 0L, snapshotPreparationNanos: Long = 0L,
-    publicationMaxRequests: Int = 64, publicationLingerMillis: Long = 2L,
-    publicationBatches: Long = 0L, publicationBatchRequests: Long = 0L,
-    publicationCommittedBatches: Long = 0L, publicationCommittedRequests: Long = 0L,
-    publicationConflicts: Long = 0L, publicationFailed: Long = 0L, publicationRejected: Long = 0L,
-    publicationPeakRequests: Int = 0, publicationPeakBytes: Long = 0L,
-    offsetReadSnapshots: Long = 0L, offsetReadKeys: Long = 0L,
-    stableOffsetSnapshots: Long = 0L, transactionVisibilitySnapshots: Long = 0L,
-    quorumAttempts: Long = 0L, quorumCommitted: Long = 0L, quorumFailed: Long = 0L,
-    quorumRejected: Long = 0L, quorumPeakInflight: Int = 0,
-    quorumPrepareMessages: Long = 0L, quorumDecisionMessages: Long = 0L,
-    quorumFinalizeMessages: Long = 0L, quorumAbortMessages: Long = 0L,
-    quorumPhaseNanos: Long = 0L, quorumRecordBytes: Long = 0L,
-    shardJournalRecords: Long = 0L, shardJournalBytes: Long = 0L,
-    shardJournalForceNanos: Long = 0L, shardJournalTruncatedBytes: Long = 0L,
-    coordinatorFormat: Int = 12
-):
+                                         groups: Int, concurrency: Int, rounds: Int, verified: Int, writes: Int,
+                                         seconds: Double, p50Millis: Double, p95Millis: Double, p99Millis: Double,
+                                         checkpointAttempts: Long, checkpointFailures: Long, deltaBytes: Long, fullImageBytes: Long,
+                                         owners: Vector[Int], controllerFailover: Boolean, restartRecovery: Boolean,
+                                         revision: String, startedAt: Instant,
+                                         journalDeltaBytes: Long, journalFullBytes: Long, journalCheckpointBytes: Long,
+                                         replicationDeltaBytes: Long, replicationFullBytes: Long, replicationFallbacks: Long,
+                                         clientLifecycle: String = "churn", clientsCreated: Int = 0, warmupSeconds: Double = 0d,
+                                         objectWrittenBytes: Long = 0L, objectsWritten: Long = 0L, objectsReused: Long = 0L,
+                                         objectReclaimedBytes: Long = 0L, objectStoredBytes: Long = 0L,
+                                         maxConnectionsPerIp: Int = 1000, rejectedConnections: Long = 0L,
+                                         batchMaxRequests: Int = 64, batchLingerMillis: Long = 2L,
+                                         batches: Long = 0L, batchedRequests: Long = 0L, batchFailed: Long = 0L,
+                                         batchRejected: Long = 0L, batchPeakRequests: Int = 0, batchPeakBytes: Long = 0L,
+                                         snapshotEncodedShards: Long = 0L, snapshotReusedShards: Long = 0L,
+                                         snapshotEncodedBytes: Long = 0L, snapshotPreparationNanos: Long = 0L,
+                                         publicationMaxRequests: Int = 64, publicationLingerMillis: Long = 2L,
+                                         publicationBatches: Long = 0L, publicationBatchRequests: Long = 0L,
+                                         publicationCommittedBatches: Long = 0L, publicationCommittedRequests: Long = 0L,
+                                         publicationConflicts: Long = 0L, publicationFailed: Long = 0L, publicationRejected: Long = 0L,
+                                         publicationPeakRequests: Int = 0, publicationPeakBytes: Long = 0L,
+                                         offsetReadSnapshots: Long = 0L, offsetReadKeys: Long = 0L,
+                                         stableOffsetSnapshots: Long = 0L, transactionVisibilitySnapshots: Long = 0L,
+                                         quorumAttempts: Long = 0L, quorumCommitted: Long = 0L, quorumFailed: Long = 0L,
+                                         quorumRejected: Long = 0L, quorumPeakInflight: Int = 0,
+                                         quorumPrepareMessages: Long = 0L, quorumDecisionMessages: Long = 0L,
+                                         quorumFinalizeMessages: Long = 0L, quorumAbortMessages: Long = 0L,
+                                         quorumPhaseNanos: Long = 0L, quorumRecordBytes: Long = 0L,
+                                         shardJournalRecords: Long = 0L, shardJournalBytes: Long = 0L,
+                                         shardJournalForceNanos: Long = 0L, shardJournalTruncatedBytes: Long = 0L,
+                                         coordinatorFormat: Int = 12
+                                       ):
   def json: String = batchingJson.dropRight(1) +
     s""", "snapshot_encoded_shards":$snapshotEncodedShards,"snapshot_reused_shards":$snapshotReusedShards,"snapshot_encoded_bytes":$snapshotEncodedBytes,"snapshot_preparation_nanos":$snapshotPreparationNanos,"publication_max_requests":$publicationMaxRequests,"publication_linger_ms":$publicationLingerMillis,"publication_batches":$publicationBatches,"publication_batch_requests":$publicationBatchRequests,"publication_committed_batches":$publicationCommittedBatches,"publication_committed_requests":$publicationCommittedRequests,"publication_conflicts":$publicationConflicts,"publication_failed":$publicationFailed,"publication_rejected":$publicationRejected,"publication_peak_requests":$publicationPeakRequests,"publication_peak_bytes":$publicationPeakBytes,"offset_read_snapshots":$offsetReadSnapshots,"offset_read_keys":$offsetReadKeys,"stable_offset_snapshots":$stableOffsetSnapshots,"transaction_visibility_snapshots":$transactionVisibilitySnapshots,"quorum_attempts":$quorumAttempts,"quorum_committed":$quorumCommitted,"quorum_failed":$quorumFailed,"quorum_rejected":$quorumRejected,"quorum_peak_inflight":$quorumPeakInflight,"quorum_prepare_messages":$quorumPrepareMessages,"quorum_decision_messages":$quorumDecisionMessages,"quorum_finalize_messages":$quorumFinalizeMessages,"quorum_abort_messages":$quorumAbortMessages,"quorum_phase_nanos":$quorumPhaseNanos,"quorum_record_bytes":$quorumRecordBytes,"shard_journal_records":$shardJournalRecords,"shard_journal_bytes":$shardJournalBytes,"shard_journal_force_nanos":$shardJournalForceNanos,"shard_journal_truncated_bytes":$shardJournalTruncatedBytes}"""
-
-  private def baseJson: String =
-    f"""{"status":"passed","coordinator_format":$coordinatorFormat,"started_at":"$startedAt","revision":"$revision","release":"${cascade.BuildInfo.Version}","java_version":"${System.getProperty("java.version")}","available_processors":${Runtime.getRuntime.availableProcessors()},"groups":$groups,"concurrency":$concurrency,"rounds":$rounds,"verified":$verified,"writes":$writes,"write_seconds":$seconds%.3f,"writes_per_second":${writes / seconds}%.3f,"p50_ms":$p50Millis%.3f,"p95_ms":$p95Millis%.3f,"p99_ms":$p99Millis%.3f,"checkpoint_attempts":$checkpointAttempts,"checkpoint_failures":$checkpointFailures,"delta_bytes":$deltaBytes,"full_image_bytes":$fullImageBytes,"owner_ids":${owners.mkString("[", ",", "]")},"controller_failover":$controllerFailover,"restart_recovery":$restartRecovery,"journal_delta_bytes":$journalDeltaBytes,"journal_full_bytes":$journalFullBytes,"journal_checkpoint_bytes":$journalCheckpointBytes,"replication_delta_bytes":$replicationDeltaBytes,"replication_full_bytes":$replicationFullBytes,"replication_fallbacks":$replicationFallbacks}"""
 
   private def batchingJson: String = baseJson.dropRight(1) +
     f""", "client_lifecycle":"$clientLifecycle","clients_created":$clientsCreated,"warmup_writes":${if clientLifecycle == "persistent" then groups else 0},"warmup_seconds":$warmupSeconds%.3f,"object_written_bytes":$objectWrittenBytes,"objects_written":$objectsWritten,"objects_reused":$objectsReused,"object_reclaimed_bytes":$objectReclaimedBytes,"object_stored_bytes":$objectStoredBytes,"max_connections_per_ip":$maxConnectionsPerIp,"rejected_connections":$rejectedConnections,"batch_max_requests":$batchMaxRequests,"batch_linger_ms":$batchLingerMillis,"batches":$batches,"batched_requests":$batchedRequests,"batch_failed":$batchFailed,"batch_rejected":$batchRejected,"batch_peak_requests":$batchPeakRequests,"batch_peak_bytes":$batchPeakBytes}"""
 
-object CoordinatorScaleQualification:
-  // Every client can retain bootstrap, metadata, and coordinator connections to one address.
-  private[cascade] def connectionLimit(groups: Int, persistent: Boolean): Int =
-    if persistent then math.max(1000, Math.addExact(Math.multiplyExact(groups, 3), 32)) else 1000
+  private def baseJson: String =
+    f"""{"status":"passed","coordinator_format":$coordinatorFormat,"started_at":"$startedAt","revision":"$revision","release":"${cascade.BuildInfo.Version}","java_version":"${System.getProperty("java.version")}","available_processors":${Runtime.getRuntime.availableProcessors()},"groups":$groups,"concurrency":$concurrency,"rounds":$rounds,"verified":$verified,"writes":$writes,"write_seconds":$seconds%.3f,"writes_per_second":${writes / seconds}%.3f,"p50_ms":$p50Millis%.3f,"p95_ms":$p95Millis%.3f,"p99_ms":$p99Millis%.3f,"checkpoint_attempts":$checkpointAttempts,"checkpoint_failures":$checkpointFailures,"delta_bytes":$deltaBytes,"full_image_bytes":$fullImageBytes,"owner_ids":${owners.mkString("[", ",", "]")},"controller_failover":$controllerFailover,"restart_recovery":$restartRecovery,"journal_delta_bytes":$journalDeltaBytes,"journal_full_bytes":$journalFullBytes,"journal_checkpoint_bytes":$journalCheckpointBytes,"replication_delta_bytes":$replicationDeltaBytes,"replication_full_bytes":$replicationFullBytes,"replication_fallbacks":$replicationFallbacks}"""
 
+object CoordinatorScaleQualification:
   def main(arguments: Array[String]): Unit =
     require(arguments.length % 2 == 0, "options require values")
     val pairs = arguments.grouped(2).map(a => a(0) -> a(1)).toVector
@@ -91,9 +86,9 @@ object CoordinatorScaleQualification:
         throw error
 
   def run(groupCount: Int, concurrency: Int, rounds: Int, persistent: Boolean = false,
-      batchConfig: OffsetBatchConfig = OffsetBatchConfig(),
-      publicationConfig: CoordinatorPublicationConfig = CoordinatorPublicationConfig(),
-      coordinatorFormat: Int = 12): CoordinatorScaleReport =
+          batchConfig: OffsetBatchConfig = OffsetBatchConfig(),
+          publicationConfig: CoordinatorPublicationConfig = CoordinatorPublicationConfig(),
+          coordinatorFormat: Int = 12): CoordinatorScaleReport =
     require(Set(11, 12)(coordinatorFormat), "coordinator format must be 11 or 12")
     require(groupCount >= 3 && groupCount <= 100000, "groups must be between 3 and 100000")
     require(concurrency > 0 && concurrency <= 64, "concurrency must be between 1 and 64")
@@ -115,11 +110,14 @@ object CoordinatorScaleQualification:
     var writeNanos = 0L
     var warmupSeconds = 0d
     var phase = "startup"
+
     def enter(next: String): Unit =
       phase = next
       println(s"COORDINATOR_SCALE_PHASE $phase")
+
     val clientsCreated = AtomicInteger()
     val clients = new Array[KafkaConsumer[Array[Byte], Array[Byte]]](if persistent then groupCount else 0)
+
     def consumer(bootstrap: String, index: Int): KafkaConsumer[Array[Byte], Array[Byte]] =
       if persistent && clients(index) != null then return clients(index)
       val properties = Properties()
@@ -137,6 +135,7 @@ object CoordinatorScaleQualification:
       clientsCreated.incrementAndGet(): Unit
       if persistent then clients(index) = client
       client
+
     def parallel(action: Int => Unit): Unit =
       val futures = (0 until groupCount).map { index =>
         executor.submit(new Callable[Unit]:
@@ -144,6 +143,7 @@ object CoordinatorScaleQualification:
         )
       }
       futures.foreach(_.get(120L, TimeUnit.SECONDS))
+
     def write(bootstrap: String, phase: Int, count: Int): Unit =
       val started = System.nanoTime()
       parallel { index =>
@@ -158,6 +158,7 @@ object CoordinatorScaleQualification:
         finally if !persistent then client.close()
       }
       writeNanos += System.nanoTime() - started
+
     def verify(bootstrap: String, phase: Int, round: Int): Unit = parallel { index =>
       val client = consumer(bootstrap, index)
       try
@@ -165,6 +166,7 @@ object CoordinatorScaleQualification:
         require(actual.contains(index.toLong * 1000L + phase * 100L + round), s"wrong recovered offset for group $index: $actual")
       finally if !persistent then client.close()
     }
+
     try
       cluster.startAll()
       awaitReady(cluster, cluster.nodes.map(_.id).toSet, Duration.ofSeconds(30L))
@@ -242,7 +244,9 @@ object CoordinatorScaleQualification:
       require(cluster.nodes.forall(n => cluster.broker(n.id).metricsSnapshot.rejectedConnections == 0L),
         "restart recovery hit connection admission")
       val sorted = latencies.asScala.toVector.sorted
+
       def percentile(p: Double): Double = sorted(math.min(sorted.size - 1, math.ceil(sorted.size * p).toInt - 1)) / 1000000d
+
       CoordinatorScaleReport(groupCount, concurrency, rounds, groupCount, groupCount * (rounds + 1), writeNanos / 1e9,
         percentile(0.50), percentile(0.95), percentile(0.99), coordinatorMetrics.map(_.attempts).sum, coordinatorMetrics.map(_.failures).sum,
         coordinatorMetrics.map(_.deltaBytes).sum, coordinatorMetrics.map(_.fullImageBytes).sum, owners, true, true, revision, startedAt,
@@ -291,6 +295,10 @@ object CoordinatorScaleQualification:
         catch case scala.util.control.NonFatal(error) => System.err.println(s"benchmark client cleanup failed: ${error.getMessage}")
       }
       finally cluster.close()
+
+  // Every client can retain bootstrap, metadata, and coordinator connections to one address.
+  private[cascade] def connectionLimit(groups: Int, persistent: Boolean): Int =
+    if persistent then math.max(1000, Math.addExact(Math.multiplyExact(groups, 3), 32)) else 1000
 
   private def awaitReady(cluster: FaultCluster, nodeIds: Set[Int], timeout: Duration): Unit =
     val deadline = System.nanoTime() + timeout.toNanos

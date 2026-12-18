@@ -1,8 +1,9 @@
 package cascade.security
 
 import cascade.protocol.Errors
-import java.util.concurrent.{Callable, Executors, TimeUnit}
 import munit.FunSuite
+
+import java.util.concurrent.{Callable, Executors, TimeUnit}
 import scala.jdk.CollectionConverters.*
 
 final class ClusterQuotaLedgerSuite extends FunSuite:
@@ -86,9 +87,9 @@ final class ClusterQuotaLedgerSuite extends FunSuite:
   }
 
   private def reserve(
-      ledger: ClusterQuotaLedger,
-      principal: String,
-      bytes: Int,
-      term: Long = 1L
-  ): ClusterQuotaResult =
+                       ledger: ClusterQuotaLedger,
+                       principal: String,
+                       bytes: Int,
+                       term: Long = 1L
+                     ): ClusterQuotaResult =
     ledger.reserve(ClusterQuotaReservation(QuotaKind.Request, principal, bytes, rejectExcess = true, limit, term))

@@ -1,22 +1,23 @@
 package cascade.qualification
 
-import java.nio.charset.StandardCharsets
-import java.time.Duration
-import java.util.{Collections, Properties}
-import java.util.concurrent.{Callable, CountDownLatch, Executors, TimeUnit}
 import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, NewTopic}
 import org.apache.kafka.clients.consumer.{ConsumerConfig, KafkaConsumer, OffsetAndMetadata}
 import org.apache.kafka.clients.producer.{KafkaProducer, ProducerConfig, ProducerRecord}
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer}
+
+import java.nio.charset.StandardCharsets
+import java.time.Duration
+import java.util.concurrent.{Callable, CountDownLatch, Executors, TimeUnit}
+import java.util.{Collections, Properties}
 import scala.collection.mutable.ArrayBuffer
 import scala.jdk.CollectionConverters.*
 
-private[qualification] final class AdjacentImageRollingTraffic private (
-    bootstrapServers: String,
-    topic: String,
-    ledger: RollingTrafficLedger
-) extends AutoCloseable:
+private[qualification] final class AdjacentImageRollingTraffic private(
+                                                                        bootstrapServers: String,
+                                                                        topic: String,
+                                                                        ledger: RollingTrafficLedger
+                                                                      ) extends AutoCloseable:
   private val producer = KafkaProducer[Array[Byte], Array[Byte]](producerProperties)
   private val executor = Executors.newVirtualThreadPerTaskExecutor()
 
@@ -25,22 +26,25 @@ private[qualification] final class AdjacentImageRollingTraffic private (
     try describeLeader(admin)
     finally admin.close(Duration.ofSeconds(5))
 
-  private def leaderAdmin(endpoints: String): Admin =
-    Admin.create(properties(
-      AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG -> endpoints,
-      AdminClientConfig.REQUEST_TIMEOUT_MS_CONFIG -> "10000",
-      AdminClientConfig.DEFAULT_API_TIMEOUT_MS_CONFIG -> "30000"
-    ))
-
-  private def describeLeader(admin: Admin): Int =
-    admin.describeTopics(Collections.singleton(topic)).allTopicNames().get(30L, TimeUnit.SECONDS)
-      .get(topic).partitions().getFirst.leader().id()
-
   def produce(label: String, count: Int): Unit =
     val planned = ledger.reserve(label, count)
     val offsets = send(planned, None)
     ledger.assertAcknowledged(planned, offsets)
     commitProgress()
+
+  private def send(planned: Vector[(Long, String)], submitted: Option[CountDownLatch]): Vector[Long] =
+    val futures = planned.zipWithIndex.map { case ((offset, value), index) =>
+      val key = s"rolling-$offset".getBytes(StandardCharsets.UTF_8)
+      val result = producer.send(ProducerRecord(topic, 0, key, value.getBytes(StandardCharsets.UTF_8)))
+      if index == 0 then submitted.foreach(_.countDown())
+      result
+    }
+    futures.map(_.get(180L, TimeUnit.SECONDS).offset())
+
+  private def commitProgress(): Unit =
+    val consumer = KafkaConsumer[Array[Byte], Array[Byte]](consumerProperties)
+    try consumer.commitSync(Map(TopicPartition(topic, 0) -> OffsetAndMetadata(ledger.size.toLong)).asJava)
+    finally consumer.close()
 
   def produceDuring(label: String, count: Int)(transition: => Unit): Unit =
     val planned = ledger.reserve(label, count)
@@ -54,6 +58,12 @@ private[qualification] final class AdjacentImageRollingTraffic private (
     ledger.assertAcknowledged(planned, offsets)
     commitProgress()
 
+  def awaitRetry(timeout: Duration): Unit =
+    require(!timeout.isZero && !timeout.isNegative, "retry wait timeout must be positive")
+    val deadline = System.nanoTime() + timeout.toNanos
+    while retryCount == 0L && System.nanoTime() < deadline do Thread.sleep(25L)
+    require(retryCount > 0L, "paused leader did not cause an idempotent producer retry")
+
   def retryCount: Long =
     producer.metrics().asScala.iterator.collect {
       case (name, metric) if name.name() == "record-retry-total" =>
@@ -61,12 +71,6 @@ private[qualification] final class AdjacentImageRollingTraffic private (
           case value: java.lang.Number => value.longValue()
           case _ => 0L
     }.sum
-
-  def awaitRetry(timeout: Duration): Unit =
-    require(!timeout.isZero && !timeout.isNegative, "retry wait timeout must be positive")
-    val deadline = System.nanoTime() + timeout.toNanos
-    while retryCount == 0L && System.nanoTime() < deadline do Thread.sleep(25L)
-    require(retryCount > 0L, "paused leader did not cause an idempotent producer retry")
 
   def awaitLeaderChange(previousLeader: Int, timeout: Duration): Int =
     require(!timeout.isZero && !timeout.isNegative, "leader change timeout must be positive")
@@ -82,6 +86,17 @@ private[qualification] final class AdjacentImageRollingTraffic private (
     finally admin.close(Duration.ofSeconds(5))
     require(currentLeader != previousLeader, s"leader did not move away from paused node $previousLeader")
     currentLeader
+
+  private def leaderAdmin(endpoints: String): Admin =
+    Admin.create(properties(
+      AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG -> endpoints,
+      AdminClientConfig.REQUEST_TIMEOUT_MS_CONFIG -> "10000",
+      AdminClientConfig.DEFAULT_API_TIMEOUT_MS_CONFIG -> "30000"
+    ))
+
+  private def describeLeader(admin: Admin): Int =
+    admin.describeTopics(Collections.singleton(topic)).allTopicNames().get(30L, TimeUnit.SECONDS)
+      .get(topic).partitions().getFirst.leader().id()
 
   def verifyExact(): Unit =
     producer.flush()
@@ -102,39 +117,6 @@ private[qualification] final class AdjacentImageRollingTraffic private (
         s"rolling committed offset mismatch: expected ${ledger.size}, got ${Option(committed).map(_.offset()).getOrElse(-1L)}")
     finally consumer.close()
 
-  def recordCount: Int = ledger.size
-
-  override def close(): Unit =
-    executor.close()
-    producer.close(Duration.ofSeconds(10))
-
-  private def send(planned: Vector[(Long, String)], submitted: Option[CountDownLatch]): Vector[Long] =
-    val futures = planned.zipWithIndex.map { case ((offset, value), index) =>
-      val key = s"rolling-$offset".getBytes(StandardCharsets.UTF_8)
-      val result = producer.send(ProducerRecord(topic, 0, key, value.getBytes(StandardCharsets.UTF_8)))
-      if index == 0 then submitted.foreach(_.countDown())
-      result
-    }
-    futures.map(_.get(180L, TimeUnit.SECONDS).offset())
-
-  private def commitProgress(): Unit =
-    val consumer = KafkaConsumer[Array[Byte], Array[Byte]](consumerProperties)
-    try consumer.commitSync(Map(TopicPartition(topic, 0) -> OffsetAndMetadata(ledger.size.toLong)).asJava)
-    finally consumer.close()
-
-  private def producerProperties: Properties = properties(
-    ProducerConfig.BOOTSTRAP_SERVERS_CONFIG -> bootstrapServers,
-    ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG -> classOf[ByteArraySerializer].getName,
-    ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG -> classOf[ByteArraySerializer].getName,
-    ProducerConfig.ACKS_CONFIG -> "all",
-    ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG -> "true",
-    ProducerConfig.MAX_IN_FLIGHT_REQUESTS_PER_CONNECTION -> "5",
-    ProducerConfig.RETRIES_CONFIG -> Int.MaxValue.toString,
-    ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG -> "10000",
-    ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG -> "180000",
-    "enable.metrics.push" -> "false"
-  )
-
   private def consumerProperties: Properties = properties(
     ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG -> bootstrapServers,
     ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG -> classOf[ByteArrayDeserializer].getName,
@@ -151,6 +133,25 @@ private[qualification] final class AdjacentImageRollingTraffic private (
     val result = Properties()
     values.foreach { case (name, value) => result.put(name, value): Unit }
     result
+
+  def recordCount: Int = ledger.size
+
+  override def close(): Unit =
+    executor.close()
+    producer.close(Duration.ofSeconds(10))
+
+  private def producerProperties: Properties = properties(
+    ProducerConfig.BOOTSTRAP_SERVERS_CONFIG -> bootstrapServers,
+    ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG -> classOf[ByteArraySerializer].getName,
+    ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG -> classOf[ByteArraySerializer].getName,
+    ProducerConfig.ACKS_CONFIG -> "all",
+    ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG -> "true",
+    ProducerConfig.MAX_IN_FLIGHT_REQUESTS_PER_CONNECTION -> "5",
+    ProducerConfig.RETRIES_CONFIG -> Int.MaxValue.toString,
+    ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG -> "10000",
+    ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG -> "180000",
+    "enable.metrics.push" -> "false"
+  )
 
 private[qualification] object AdjacentImageRollingTraffic:
   def withoutNode(bootstrapServers: String, nodeId: Int): String =

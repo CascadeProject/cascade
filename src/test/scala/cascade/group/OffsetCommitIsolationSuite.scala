@@ -2,9 +2,10 @@ package cascade.group
 
 import cascade.coordinator.CoordinatorCheckpoint
 import cascade.protocol.Errors
+import munit.FunSuite
+
 import java.nio.file.Files
 import java.util.concurrent.{CountDownLatch, Executors, TimeUnit}
-import munit.FunSuite
 import scala.jdk.CollectionConverters.*
 
 final class OffsetCommitIsolationSuite extends FunSuite:
@@ -19,8 +20,13 @@ final class OffsetCommitIsolationSuite extends FunSuite:
   test("a batch publishes once, preserves FIFO rewinds, and isolates invalid commands") {
     withCoordinator { coordinator =>
       var checkpoints = 0
-      coordinator.attachCheckpoint(() => { checkpoints += 1; true })
+      coordinator.attachCheckpoint(() => {
+        checkpoints += 1;
+        true
+      })
+
       def command(group: String, value: Long) = OffsetCommitCommand(group, -1, "", None, Vector(offset(group, value)))
+
       val commands = Vector(command("a", 20), command("b", 30).copy(generationId = 9), command("a", 10), command("c", 40))
       val results = coordinator.commitOffsetBatch(commands, index => if index == 3 then Errors.NotCoordinator else Errors.None)
       assertEquals(results, Vector(Errors.None, Errors.UnknownMemberId, Errors.None, Errors.NotCoordinator))
@@ -34,7 +40,10 @@ final class OffsetCommitIsolationSuite extends FunSuite:
   test("failed batch publication rolls every valid group back together") {
     withCoordinator { coordinator =>
       val baseline = coordinator.snapshotBytes.toVector
-      coordinator.attachCheckpoint(() => { coordinator.installSnapshot(baseline); false })
+      coordinator.attachCheckpoint(() => {
+        coordinator.installSnapshot(baseline);
+        false
+      })
       val commands = Vector("a", "b", "c").map(group => OffsetCommitCommand(group, -1, "", None, Vector(offset(group, 1))))
       assertEquals(coordinator.commitOffsetBatch(commands), Vector.fill(3)(Errors.CoordinatorNotAvailable))
       commands.foreach(command => assertEquals(coordinator.allOffsets(command.groupId), Vector.empty))
@@ -55,9 +64,11 @@ final class OffsetCommitIsolationSuite extends FunSuite:
       val value = offset("workers", 42L)
       assertEquals(coordinator.commitOffsets("workers", -1, "", Vector(value)), Errors.None)
       var checks = 0
+
       def changingReadiness(): Short =
         checks += 1
         if checks == 1 then Errors.NotCoordinator else Errors.None
+
       val unavailable = coordinator.readOffsets("workers", Some(Vector(value.key)), changingReadiness)
       assertEquals(checks, 1)
       assertEquals(unavailable, (Errors.NotCoordinator, Vector.empty))
@@ -72,6 +83,7 @@ final class OffsetCommitIsolationSuite extends FunSuite:
     withCoordinator { coordinator =>
       def join = JoinGroupCommand("workers", 10000, 10000, "", Some("instance"), "consumer",
         Vector(GroupProtocol("range", Array[Byte](1))), "batch-fencing")
+
       val original = coordinator.join(join)
       assertEquals(original.errorCode, Errors.None)
       assertEquals(coordinator.sync("workers", original.generationId, original.memberId, Some("instance"),

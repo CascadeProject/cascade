@@ -16,6 +16,7 @@ object MetadataDeltaFixture:
     delta -> delta.applyTo(base).toOption.get
 
 final class MetadataDeltaSuite extends FunSuite:
+
   import MetadataDeltaFixture.*
 
   test("format 10 and 11 replay keep the historical delivery bytes across consecutive deltas") {

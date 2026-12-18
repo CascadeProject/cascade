@@ -2,24 +2,24 @@ package cascade.qualification
 
 import java.io.IOException
 import java.lang.management.ManagementFactory
-import java.nio.file.{FileVisitResult, Files, NoSuchFileException, Path, SimpleFileVisitor}
+import java.nio.file.*
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.TimeUnit
 
 private[qualification] final class SoakResourceLimit(message: String) extends IllegalStateException(message)
 
 final case class SoakResourceStats(
-    heapLimitBytes: Long = 0L,
-    peakHeapBytes: Long = 0L,
-    peakDataBytes: Long = 0L,
-    dataBudgetBytes: Long = 0L,
-    minimumObservedFreeBytes: Long = 0L,
-    minimumRequiredFreeBytes: Long = 0L
-)
+                                    heapLimitBytes: Long = 0L,
+                                    peakHeapBytes: Long = 0L,
+                                    peakDataBytes: Long = 0L,
+                                    dataBudgetBytes: Long = 0L,
+                                    minimumObservedFreeBytes: Long = 0L,
+                                    minimumRequiredFreeBytes: Long = 0L
+                                  )
 
 /** A sampled ceiling on all three replicas, indexes, audit, and offset ledgers.
-  * Broker append paths separately enforce the free-space floor between samples.
-  */
+ * Broker append paths separately enforce the free-space floor between samples.
+ */
 private[qualification] final class SoakResources(config: SoakConfig, root: Path):
   private val heap = ManagementFactory.getMemoryMXBean
   private val reportDirectory = config.reportPath.map(_.toAbsolutePath.getParent)
@@ -38,20 +38,6 @@ private[qualification] final class SoakResources(config: SoakConfig, root: Path)
   def beginCycle(): Unit =
     cycleStart = System.nanoTime()
     check()
-
-  // Reserve at least the raw payload across RF=3 + one acknowledged offset.
-  // A time-based rescan reconciles indexes, journals, audit and checkpoint churn.
-  def admitTransaction(aborting: Boolean = false): Unit =
-    check()
-    val count = config.recordsPerCycle.toLong + (if aborting then 1L else 0L)
-    val bytesPerRecord = config.payloadBytes.toLong * 3L + java.lang.Long.BYTES
-    if count > (config.maxDataBytes - estimatedBytes) / bytesPerRecord then
-      throw SoakResourceLimit(s"transaction would exceed soak data budget of ${config.maxDataBytes} bytes")
-    estimatedBytes += count * bytesPerRecord
-
-  def pace(): Unit =
-    val delay = TimeUnit.MILLISECONDS.toNanos(config.minCycleMillis) - (System.nanoTime() - cycleStart)
-    if delay > 0L then TimeUnit.NANOSECONDS.sleep(delay)
 
   def check(force: Boolean = false): Unit =
     val now = System.nanoTime()
@@ -93,3 +79,17 @@ private[qualification] final class SoakResources(config: SoakConfig, root: Path)
         else throw error
     )
     total
+
+  // Reserve at least the raw payload across RF=3 + one acknowledged offset.
+  // A time-based rescan reconciles indexes, journals, audit and checkpoint churn.
+  def admitTransaction(aborting: Boolean = false): Unit =
+    check()
+    val count = config.recordsPerCycle.toLong + (if aborting then 1L else 0L)
+    val bytesPerRecord = config.payloadBytes.toLong * 3L + java.lang.Long.BYTES
+    if count > (config.maxDataBytes - estimatedBytes) / bytesPerRecord then
+      throw SoakResourceLimit(s"transaction would exceed soak data budget of ${config.maxDataBytes} bytes")
+    estimatedBytes += count * bytesPerRecord
+
+  def pace(): Unit =
+    val delay = TimeUnit.MILLISECONDS.toNanos(config.minCycleMillis) - (System.nanoTime() - cycleStart)
+    if delay > 0L then TimeUnit.NANOSECONDS.sleep(delay)

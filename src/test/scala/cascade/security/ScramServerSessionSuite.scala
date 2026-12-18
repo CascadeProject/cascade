@@ -48,12 +48,12 @@ final class ScramServerSessionSuite extends munit.FunSuite:
   }
 
   private def clientProof(
-      mechanism: SaslMechanism,
-      password: Array[Char],
-      salt: Array[Byte],
-      credential: ScramCredential,
-      authMessage: String
-  ): Array[Byte] =
+                           mechanism: SaslMechanism,
+                           password: Array[Char],
+                           salt: Array[Byte],
+                           credential: ScramCredential,
+                           authMessage: String
+                         ): Array[Byte] =
     val specification = javax.crypto.spec.PBEKeySpec(
       password,
       salt,

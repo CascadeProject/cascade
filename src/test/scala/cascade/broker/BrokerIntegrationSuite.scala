@@ -5,14 +5,15 @@ import cascade.cluster.ClusterFeature
 import cascade.delivery.EndTransactionResult
 import cascade.protocol.*
 import cascade.security.ResourceLimits
+import munit.FunSuite
+import org.apache.kafka.clients.admin.{Admin, AdminClientConfig}
+
 import java.io.{BufferedInputStream, BufferedOutputStream, DataInputStream, DataOutputStream}
 import java.net.Socket
 import java.nio.file.Files
 import java.time.Duration
 import java.util.Properties
 import java.util.concurrent.TimeUnit
-import munit.FunSuite
-import org.apache.kafka.clients.admin.{Admin, AdminClientConfig}
 import scala.jdk.CollectionConverters.*
 
 final class BrokerIntegrationSuite extends FunSuite:
@@ -1346,6 +1347,7 @@ final class BrokerIntegrationSuite extends FunSuite:
       try
         val input = DataInputStream(BufferedInputStream(socket.getInputStream))
         val output = DataOutputStream(BufferedOutputStream(socket.getOutputStream))
+
         def initialize(correlationId: Int, producerId: Long, producerEpoch: Short): (Short, Long, Short) =
           val writer = requestHeader(ApiKey.InitProducerId, 4, correlationId, flexible = true)
             .writeCompactNullableString(Some("resumable-producer"))
@@ -1379,6 +1381,18 @@ final class BrokerIntegrationSuite extends FunSuite:
   private def metadataRequest(topic: String, correlationId: Int): Array[Byte] =
     val writer = requestHeader(ApiKey.Metadata, 4, correlationId)
     writer.writeArray(Vector(topic))(writer.writeString).writeBoolean(true).result()
+
+  private def requestHeader(
+                             apiKey: Short,
+                             version: Short,
+                             correlationId: Int,
+                             flexible: Boolean = false
+                           ): ByteWriter =
+    val writer = ByteWriter()
+    writer.writeShort(apiKey).writeShort(version).writeInt(correlationId)
+    if flexible then writer.writeNullableString(Some("integration")).writeEmptyTaggedFields()
+    else writer.writeNullableString(Some("integration"))
+    writer
 
   private def offsetFetchV4Request(groupId: String, topic: String, correlationId: Int): Array[Byte] =
     val writer = requestHeader(ApiKey.OffsetFetch, 4, correlationId).writeString(groupId)
@@ -1419,12 +1433,12 @@ final class BrokerIntegrationSuite extends FunSuite:
       .result()
 
   private def assertProduceResult(
-      cursor: ByteCursor,
-      correlationId: Int,
-      expectedError: Short,
-      expectedOffset: Long,
-      expectedTopic: String = "idempotent"
-  ): Unit =
+                                   cursor: ByteCursor,
+                                   correlationId: Int,
+                                   expectedError: Short,
+                                   expectedOffset: Long,
+                                   expectedTopic: String = "idempotent"
+                                 ): Unit =
     assertEquals(cursor.readInt(), correlationId)
     assertEquals(cursor.readInt(), 1)
     assertEquals(cursor.readString(), expectedTopic)
@@ -1446,18 +1460,6 @@ final class BrokerIntegrationSuite extends FunSuite:
       }
     }
     writer.result()
-
-  private def requestHeader(
-      apiKey: Short,
-      version: Short,
-      correlationId: Int,
-      flexible: Boolean = false
-  ): ByteWriter =
-    val writer = ByteWriter()
-    writer.writeShort(apiKey).writeShort(version).writeInt(correlationId)
-    if flexible then writer.writeNullableString(Some("integration")).writeEmptyTaggedFields()
-    else writer.writeNullableString(Some("integration"))
-    writer
 
   private def request(output: DataOutputStream, input: DataInputStream, payload: Array[Byte]): ByteCursor =
     output.writeInt(payload.length)

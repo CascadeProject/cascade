@@ -2,14 +2,15 @@ package cascade.cluster
 
 import cascade.coordinator.{CoordinatorKey, CoordinatorProbe}
 import cascade.fault.{FaultCluster, FaultSelector, NetworkImpairment}
-import java.time.Duration
-import java.util.Properties
-import java.util.concurrent.TimeUnit
 import munit.FunSuite
 import org.apache.kafka.clients.consumer.KafkaConsumer
 import org.apache.kafka.clients.producer.{KafkaProducer, ProducerRecord}
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.serialization.{StringDeserializer, StringSerializer}
+
+import java.time.Duration
+import java.util.Properties
+import java.util.concurrent.TimeUnit
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
 
@@ -46,6 +47,7 @@ final class TransactionVisibilityFailoverSuite extends FunSuite:
         producer.initTransactions()
         consumer.assign(java.util.List.of(partition))
         consumer.seek(partition, 0L)
+
         def send(value: String): Long =
           val record = ProducerRecord[String, String](partition.topic(), partition.partition(), "key", value)
           producer.send(record).get(15L, TimeUnit.SECONDS).offset()

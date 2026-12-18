@@ -2,16 +2,17 @@ package cascade.e2e
 
 import cascade.backup.{BackupCreator, BackupRestore}
 import cascade.broker.{BrokerConfig, KafkaBroker, RecoveryMode}
-import java.nio.charset.StandardCharsets
-import java.nio.file.Files
-import java.time.Duration
-import java.util.Properties
-import java.util.concurrent.TimeUnit
 import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, NewTopic}
 import org.apache.kafka.clients.consumer.{ConsumerConfig, KafkaConsumer}
 import org.apache.kafka.clients.producer.{KafkaProducer, ProducerConfig, ProducerRecord}
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer}
+
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.time.Duration
+import java.util.Properties
+import java.util.concurrent.TimeUnit
 import scala.jdk.CollectionConverters.*
 
 final class BackupRecoveryEndToEndSuite extends munit.FunSuite:

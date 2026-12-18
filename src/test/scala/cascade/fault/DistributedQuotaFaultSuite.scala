@@ -2,7 +2,7 @@ package cascade.fault
 
 import cascade.cluster.{InternalApi, PeerClient}
 import cascade.protocol.Errors
-import cascade.security.{ClusterQuotaReservation, DistributedQuotaCodec, QuotaDecision, QuotaKind, QuotaLimit, ResourceLimits}
+import cascade.security.*
 import munit.FunSuite
 
 final class DistributedQuotaFaultSuite extends FunSuite:

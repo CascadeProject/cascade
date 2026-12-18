@@ -4,19 +4,20 @@ import cascade.broker.{BrokerConfig, KafkaBroker}
 import cascade.cluster.ClusterNode
 import cascade.security.*
 import cascade.storage.FlushPolicy
-import java.net.ServerSocket
-import java.nio.charset.StandardCharsets
-import java.nio.file.{AccessDeniedException, AtomicMoveNotSupportedException, Files, Path, StandardCopyOption}
-import java.time.Duration
-import java.util.Properties
-import java.util.concurrent.TimeUnit
-import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, NewTopic}
 import org.apache.kafka.clients.CommonClientConfigs
+import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, NewTopic}
 import org.apache.kafka.clients.consumer.{ConsumerConfig, KafkaConsumer}
 import org.apache.kafka.clients.producer.{KafkaProducer, ProducerConfig, ProducerRecord}
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.config.SslConfigs
 import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer}
+
+import java.net.ServerSocket
+import java.nio.charset.StandardCharsets
+import java.nio.file.*
+import java.time.Duration
+import java.util.Properties
+import java.util.concurrent.TimeUnit
 import scala.jdk.CollectionConverters.*
 
 final class SecurePeerClusterEndToEndSuite extends munit.FunSuite:
@@ -194,16 +195,6 @@ final class SecurePeerClusterEndToEndSuite extends munit.FunSuite:
       SecurityTestSupport.deleteTree(root)
   }
 
-  private def clientProperties(bootstrap: String, trustStore: java.nio.file.Path): Properties =
-    val properties = Properties()
-    properties.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap)
-    properties.put(CommonClientConfigs.SECURITY_PROTOCOL_CONFIG, "SSL")
-    properties.put(SslConfigs.SSL_TRUSTSTORE_LOCATION_CONFIG, trustStore.toString)
-    properties.put(SslConfigs.SSL_TRUSTSTORE_PASSWORD_CONFIG, SecurityTestSupport.StorePassword)
-    properties.put(SslConfigs.SSL_TRUSTSTORE_TYPE_CONFIG, "PKCS12")
-    properties.put(CommonClientConfigs.REQUEST_TIMEOUT_MS_CONFIG, "10000")
-    properties
-
   private def producerProperties(bootstrap: String, trustStore: java.nio.file.Path): Properties =
     val properties = clientProperties(bootstrap, trustStore)
     properties.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, classOf[ByteArraySerializer].getName)
@@ -218,6 +209,16 @@ final class SecurePeerClusterEndToEndSuite extends munit.FunSuite:
     properties.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, classOf[ByteArrayDeserializer].getName)
     properties.put(ConsumerConfig.GROUP_ID_CONFIG, "secure-peer-verifier")
     properties.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest")
+    properties
+
+  private def clientProperties(bootstrap: String, trustStore: java.nio.file.Path): Properties =
+    val properties = Properties()
+    properties.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap)
+    properties.put(CommonClientConfigs.SECURITY_PROTOCOL_CONFIG, "SSL")
+    properties.put(SslConfigs.SSL_TRUSTSTORE_LOCATION_CONFIG, trustStore.toString)
+    properties.put(SslConfigs.SSL_TRUSTSTORE_PASSWORD_CONFIG, SecurityTestSupport.StorePassword)
+    properties.put(SslConfigs.SSL_TRUSTSTORE_TYPE_CONFIG, "PKCS12")
+    properties.put(CommonClientConfigs.REQUEST_TIMEOUT_MS_CONFIG, "10000")
     properties
 
   private def freePorts(count: Int): Vector[Int] =

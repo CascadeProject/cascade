@@ -4,10 +4,10 @@ import java.time.Duration
 import scala.collection.mutable
 
 private[qualification] final class DockerRollingCluster(
-    docker: DockerCli,
-    topology: DockerRollingTopology,
-    keepResources: Boolean
-) extends AutoCloseable:
+                                                         docker: DockerCli,
+                                                         topology: DockerRollingTopology,
+                                                         keepResources: Boolean
+                                                       ) extends AutoCloseable:
   private val running = mutable.Set.empty[Int]
   private var provisioned = false
 
@@ -29,6 +29,10 @@ private[qualification] final class DockerRollingCluster(
         throw error
   }
 
+  def replaceNode(nodeId: Int, image: ReleaseImage): Unit =
+    stopNode(nodeId)
+    startNode(nodeId, image)
+
   def startNode(nodeId: Int, image: ReleaseImage, waitForReadiness: Boolean = true): Unit = synchronized {
     require(provisioned, "rolling cluster is not provisioned")
     require(!running.contains(nodeId), s"rolling node $nodeId is already running")
@@ -40,57 +44,6 @@ private[qualification] final class DockerRollingCluster(
         case error: Throwable =>
           val diagnostics = logs(nodeId).mkString(" | ")
           throw IllegalStateException(s"rolling node $nodeId failed readiness: $diagnostics", error)
-  }
-
-  def stopNode(nodeId: Int): Unit = synchronized {
-    if running.contains(nodeId) then
-      docker.requireSuccess(Seq("stop", "--time", "120", topology.containerName(nodeId)), Duration.ofMinutes(3))
-      docker.requireSuccess(Seq("rm", topology.containerName(nodeId)), Duration.ofSeconds(30))
-      running -= nodeId
-  }
-
-  def replaceNode(nodeId: Int, image: ReleaseImage): Unit =
-    stopNode(nodeId)
-    startNode(nodeId, image)
-
-  def pauseNode(nodeId: Int): Unit = synchronized {
-    require(running.contains(nodeId), s"rolling node $nodeId is not running")
-    docker.requireSuccess(Seq("pause", topology.containerName(nodeId)), Duration.ofSeconds(30)): Unit
-  }
-
-  def unpauseNode(nodeId: Int): Unit = synchronized {
-    require(running.contains(nodeId), s"rolling node $nodeId is not running")
-    docker.requireSuccess(Seq("unpause", topology.containerName(nodeId)), Duration.ofSeconds(30)): Unit
-  }
-
-  def killNode(nodeId: Int): Unit = synchronized {
-    if running.contains(nodeId) then
-      docker.requireSuccess(Seq("rm", "--force", topology.containerName(nodeId)), Duration.ofSeconds(30))
-      running -= nodeId
-  }
-
-  def replaceNodeAbruptly(nodeId: Int, image: ReleaseImage): Unit =
-    killNode(nodeId)
-    startNode(nodeId, image)
-
-  def awaitReady(): Unit =
-    running.toVector.sorted.foreach(awaitNodeReady)
-
-  def runningNodeIds: Vector[Int] = synchronized(running.toVector.sorted)
-
-  def logs(nodeId: Int): Vector[String] =
-    docker.execute(Seq("logs", topology.containerName(nodeId)), Duration.ofSeconds(30)).output
-
-  def assertNoProtocolErrors(): Unit =
-    runningNodeIds.foreach { nodeId =>
-      val output = logs(nodeId).mkString("\n")
-      require(!output.contains("\"event\":\"protocol_error\""), s"rolling node $nodeId reported a protocol error")
-    }
-
-  override def close(): Unit = synchronized {
-    if keepResources then
-      println(s"ADJACENT_IMAGE_RESOURCES network=${topology.networkName} containers=${runningNodeIds.map(topology.containerName).mkString(",")}")
-    else removeResources()
   }
 
   private def awaitNodeReady(nodeId: Int): Unit =
@@ -107,6 +60,53 @@ private[qualification] final class DockerRollingCluster(
         throw IllegalStateException(s"rolling node $nodeId exited before readiness")
       if status != "healthy" then Thread.sleep(250L)
     if status != "healthy" then throw IllegalStateException(s"rolling node $nodeId did not become healthy; status=$status")
+
+  def stopNode(nodeId: Int): Unit = synchronized {
+    if running.contains(nodeId) then
+      docker.requireSuccess(Seq("stop", "--time", "120", topology.containerName(nodeId)), Duration.ofMinutes(3))
+      docker.requireSuccess(Seq("rm", topology.containerName(nodeId)), Duration.ofSeconds(30))
+      running -= nodeId
+  }
+
+  def pauseNode(nodeId: Int): Unit = synchronized {
+    require(running.contains(nodeId), s"rolling node $nodeId is not running")
+    docker.requireSuccess(Seq("pause", topology.containerName(nodeId)), Duration.ofSeconds(30)): Unit
+  }
+
+  def unpauseNode(nodeId: Int): Unit = synchronized {
+    require(running.contains(nodeId), s"rolling node $nodeId is not running")
+    docker.requireSuccess(Seq("unpause", topology.containerName(nodeId)), Duration.ofSeconds(30)): Unit
+  }
+
+  def replaceNodeAbruptly(nodeId: Int, image: ReleaseImage): Unit =
+    killNode(nodeId)
+    startNode(nodeId, image)
+
+  def killNode(nodeId: Int): Unit = synchronized {
+    if running.contains(nodeId) then
+      docker.requireSuccess(Seq("rm", "--force", topology.containerName(nodeId)), Duration.ofSeconds(30))
+      running -= nodeId
+  }
+
+  def awaitReady(): Unit =
+    running.toVector.sorted.foreach(awaitNodeReady)
+
+  def assertNoProtocolErrors(): Unit =
+    runningNodeIds.foreach { nodeId =>
+      val output = logs(nodeId).mkString("\n")
+      require(!output.contains("\"event\":\"protocol_error\""), s"rolling node $nodeId reported a protocol error")
+    }
+
+  def logs(nodeId: Int): Vector[String] =
+    docker.execute(Seq("logs", topology.containerName(nodeId)), Duration.ofSeconds(30)).output
+
+  override def close(): Unit = synchronized {
+    if keepResources then
+      println(s"ADJACENT_IMAGE_RESOURCES network=${topology.networkName} containers=${runningNodeIds.map(topology.containerName).mkString(",")}")
+    else removeResources()
+  }
+
+  def runningNodeIds: Vector[Int] = synchronized(running.toVector.sorted)
 
   private def removeResources(): Unit =
     topology.nodes.foreach { node =>

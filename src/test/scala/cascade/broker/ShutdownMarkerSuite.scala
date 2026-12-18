@@ -1,7 +1,8 @@
 package cascade.broker
 
-import java.nio.file.Files
 import munit.FunSuite
+
+import java.nio.file.Files
 import scala.jdk.CollectionConverters.*
 
 final class ShutdownMarkerSuite extends FunSuite:

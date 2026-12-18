@@ -1,10 +1,11 @@
 package cascade.backup
 
+import munit.FunSuite
+
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.time.Instant
 import java.util.UUID
-import munit.FunSuite
 
 final class ClusterSnapshotRepositorySuite extends FunSuite:
   test("verifies the exact collected cluster artifact set") {

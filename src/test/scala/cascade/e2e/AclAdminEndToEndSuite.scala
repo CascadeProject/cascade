@@ -2,21 +2,22 @@ package cascade.e2e
 
 import cascade.broker.{BrokerConfig, KafkaBroker}
 import cascade.security.*
-import java.nio.file.Files
-import java.time.Duration
-import java.util.Properties
-import java.util.concurrent.TimeUnit
 import munit.FunSuite
 import org.apache.kafka.clients.CommonClientConfigs
 import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, NewTopic}
 import org.apache.kafka.clients.consumer.{ConsumerConfig, KafkaConsumer, OffsetAndMetadata}
 import org.apache.kafka.clients.producer.{KafkaProducer, ProducerConfig, ProducerRecord}
-import org.apache.kafka.common.acl.{AclBinding, AclBindingFilter, AclOperation as KafkaAclOperation, AclPermissionType, AccessControlEntry}
+import org.apache.kafka.common.TopicPartition
+import org.apache.kafka.common.acl.{AccessControlEntry, AclBinding, AclBindingFilter, AclPermissionType, AclOperation as KafkaAclOperation}
 import org.apache.kafka.common.config.SaslConfigs
 import org.apache.kafka.common.errors.{GroupAuthorizationException, TopicAuthorizationException}
 import org.apache.kafka.common.resource.{PatternType, ResourcePattern, ResourceType as KafkaResourceType}
 import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer}
-import org.apache.kafka.common.TopicPartition
+
+import java.nio.file.Files
+import java.time.Duration
+import java.util.Properties
+import java.util.concurrent.TimeUnit
 import scala.jdk.CollectionConverters.*
 
 final class AclAdminEndToEndSuite extends FunSuite:
@@ -32,6 +33,7 @@ final class AclAdminEndToEndSuite extends FunSuite:
         s"bob=${CredentialHash.create(bobPassword, CredentialHash.MinimumIterations)}\n"
     )
     Files.writeString(acls, "")
+
     def createBroker(): KafkaBroker = KafkaBroker(
       BrokerConfig(
         bindHost = "127.0.0.1",
@@ -45,6 +47,7 @@ final class AclAdminEndToEndSuite extends FunSuite:
         )
       )
     )
+
     val describe = binding("orders-live", PatternType.LITERAL, KafkaAclOperation.DESCRIBE)
     val writePrefix = binding("orders-", PatternType.PREFIXED, KafkaAclOperation.WRITE)
     val readPrefix = binding("orders-", PatternType.PREFIXED, KafkaAclOperation.READ)
@@ -165,12 +168,12 @@ final class AclAdminEndToEndSuite extends FunSuite:
     finally producer.close(Duration.ofSeconds(5))
 
   private def commitGroupOffset(
-      broker: KafkaBroker,
-      groupId: String,
-      offset: Long,
-      user: String,
-      password: String
-  ): Unit =
+                                 broker: KafkaBroker,
+                                 groupId: String,
+                                 offset: Long,
+                                 user: String,
+                                 password: String
+                               ): Unit =
     val properties = clientProperties(broker, user, password)
     properties.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, classOf[ByteArrayDeserializer].getName)
     properties.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, classOf[ByteArrayDeserializer].getName)

@@ -1,7 +1,8 @@
 package cascade.qualification
 
-import java.nio.file.Files
 import cascade.security.SecurityTestSupport
+
+import java.nio.file.Files
 
 final class SoakResourcesSuite extends munit.FunSuite:
   private def inTemp(test: java.nio.file.Path => Unit): Unit =

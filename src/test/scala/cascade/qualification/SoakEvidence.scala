@@ -18,45 +18,43 @@ object SoakProfile:
     }
 
 final case class SoakCounters(
-    records: Long = 0L,
-    verifiedRecords: Long = 0L,
-    recoveredRecords: Long = 0L,
-    abortedRecords: Long = 0L,
-    cycles: Long = 0L,
-    mismatches: Long = 0L,
-    brokerRestarts: Long = 0L,
-    controllerFailovers: Long = 0L,
-    rebalances: Long = 0L,
-    tlsRotations: Long = 0L,
-    quotaReservations: Long = 0L,
-    quotaThrottled: Long = 0L,
-    quotaRejected: Long = 0L,
-    authenticationSuccesses: Long = 0L,
-    authenticationFailures: Long = 0L,
-    authenticatedTenants: Int = 0,
-    peakHeapBytes: Long = 0L,
-    restartVerified: Boolean = false
-)
+                               records: Long = 0L,
+                               verifiedRecords: Long = 0L,
+                               recoveredRecords: Long = 0L,
+                               abortedRecords: Long = 0L,
+                               cycles: Long = 0L,
+                               mismatches: Long = 0L,
+                               brokerRestarts: Long = 0L,
+                               controllerFailovers: Long = 0L,
+                               rebalances: Long = 0L,
+                               tlsRotations: Long = 0L,
+                               quotaReservations: Long = 0L,
+                               quotaThrottled: Long = 0L,
+                               quotaRejected: Long = 0L,
+                               authenticationSuccesses: Long = 0L,
+                               authenticationFailures: Long = 0L,
+                               authenticatedTenants: Int = 0,
+                               peakHeapBytes: Long = 0L,
+                               restartVerified: Boolean = false
+                             )
 
 final case class SoakReport(
-    profile: SoakProfile,
-    startedAt: Instant,
-    completedAt: Instant,
-    configuredDurationSeconds: Long,
-    elapsedSeconds: Double,
-    tenants: Int,
-    revision: String,
-    counters: SoakCounters,
-    failure: Option[String] = None,
-    resources: SoakResourceStats = SoakResourceStats()
-):
+                             profile: SoakProfile,
+                             startedAt: Instant,
+                             completedAt: Instant,
+                             configuredDurationSeconds: Long,
+                             elapsedSeconds: Double,
+                             tenants: Int,
+                             revision: String,
+                             counters: SoakCounters,
+                             failure: Option[String] = None,
+                             resources: SoakResourceStats = SoakResourceStats()
+                           ):
   def records: Long = counters.records
-  def cycles: Long = counters.cycles
-  def peakHeapBytes: Long = math.max(counters.peakHeapBytes, resources.peakHeapBytes)
-  def mismatches: Long = counters.mismatches
 
-  def passed: Boolean =
-    failure.isEmpty && counters.records > 0L && counters.verifiedRecords == counters.records && counters.mismatches == 0L
+  def cycles: Long = counters.cycles
+
+  def mismatches: Long = counters.mismatches
 
   def json: String =
     val fields = Vector(
@@ -94,6 +92,11 @@ final case class SoakReport(
       "failure" -> failure.map(quote).getOrElse("null")
     )
     fields.map { case (name, value) => s"${quote(name)}:$value" }.mkString("{", ",", "}")
+
+  def peakHeapBytes: Long = math.max(counters.peakHeapBytes, resources.peakHeapBytes)
+
+  def passed: Boolean =
+    failure.isEmpty && counters.records > 0L && counters.verifiedRecords == counters.records && counters.mismatches == 0L
 
   private def quote(value: String): String =
     val escaped = StringBuilder(value.length + 16)

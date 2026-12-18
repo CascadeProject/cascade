@@ -3,11 +3,13 @@ package cascade.cluster
 import cascade.coordinator.{CoordinatorDelta, CoordinatorShard, CoordinatorShardUpdate}
 import cascade.group.IncrementalGroupFixture
 import cascade.protocol.ProtocolException
-import java.nio.file.{Files, StandardOpenOption}
 import munit.FunSuite
+
+import java.nio.file.{Files, StandardOpenOption}
 import scala.jdk.CollectionConverters.*
 
 final class ShardMetadataStoreSuite extends FunSuite:
+
   import ShardStorageFixture.*
 
   test("activated journals contain references and restart from independent shard payloads") {
@@ -42,7 +44,7 @@ final class ShardMetadataStoreSuite extends FunSuite:
       val objectDirectory = ShardObjectStore.pathFor(path)
       val paths = Files.list(objectDirectory)
       val target = try paths.iterator().asScala.find(_.getFileName.toString.startsWith(s"${CoordinatorShard.group("workers")}-")).get
-        finally paths.close()
+      finally paths.close()
       val before = Files.readAllBytes(path).toVector
       if corrupt then
         val bytes = Files.readAllBytes(target)

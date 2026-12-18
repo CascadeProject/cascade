@@ -1,9 +1,10 @@
 package cascade.backup
 
-import java.util.UUID
-import java.util.concurrent.{CountDownLatch, Executors, TimeUnit}
-import java.util.concurrent.atomic.AtomicLong
 import munit.FunSuite
+
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.{CountDownLatch, Executors, TimeUnit}
 
 final class SnapshotRequestBarrierSuite extends FunSuite:
   test("shutdown cancels admissions without disturbing an active snapshot") {

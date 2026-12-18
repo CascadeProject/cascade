@@ -2,18 +2,18 @@ package cascade.security
 
 import java.nio.charset.StandardCharsets
 import java.util.{Arrays, Base64}
-import javax.crypto.{Mac, SecretKeyFactory}
 import javax.crypto.spec.{PBEKeySpec, SecretKeySpec}
+import javax.crypto.{Mac, SecretKeyFactory}
 
 final case class ScramTestResponse(clientFinal: String, expectedServerFinal: String)
 
 object ScramTestClient:
   def respond(
-      mechanism: SaslMechanism,
-      password: Array[Char],
-      clientFirstBare: String,
-      serverFirst: String
-  ): ScramTestResponse =
+               mechanism: SaslMechanism,
+               password: Array[Char],
+               clientFirstBare: String,
+               serverFirst: String
+             ): ScramTestResponse =
     val attributes = serverFirst.split(",").map { part => part.charAt(0) -> part.substring(2) }.toMap
     val salt = Base64.getDecoder.decode(attributes('s'))
     val iterations = attributes('i').toInt

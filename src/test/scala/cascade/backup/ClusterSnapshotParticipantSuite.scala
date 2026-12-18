@@ -1,10 +1,11 @@
 package cascade.backup
 
-import cascade.cluster.{ClusterNode, ClusterSnapshotPosition, QuorumMembership, QuorumVoter, VoterDirectoryId}
+import cascade.cluster.*
+import munit.FunSuite
+
 import java.nio.file.Files
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
-import munit.FunSuite
 
 final class ClusterSnapshotParticipantSuite extends FunSuite:
   private val snapshotId = UUID.fromString("12345678-1234-5678-9234-567812345678")

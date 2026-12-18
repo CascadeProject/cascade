@@ -1,7 +1,8 @@
 package cascade.deployment
 
-import java.nio.file.{Files, Paths}
 import munit.FunSuite
+
+import java.nio.file.{Files, Paths}
 
 final class DeploymentArtifactsSuite extends FunSuite:
   private val releaseVersion = read("VERSION").trim

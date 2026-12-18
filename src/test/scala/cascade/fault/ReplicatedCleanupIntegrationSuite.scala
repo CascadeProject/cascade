@@ -2,16 +2,17 @@ package cascade.fault
 
 import cascade.cluster.InternalApi
 import cascade.storage.{CleanupPolicy, StorageLifecycleConfig}
-import java.nio.file.Files
-import java.time.Duration
-import java.util.Properties
-import java.util.concurrent.TimeUnit
 import munit.FunSuite
 import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, NewTopic}
 import org.apache.kafka.clients.consumer.{ConsumerConfig, KafkaConsumer}
 import org.apache.kafka.clients.producer.{KafkaProducer, ProducerConfig, ProducerRecord}
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer}
+
+import java.nio.file.Files
+import java.time.Duration
+import java.util.Properties
+import java.util.concurrent.TimeUnit
 import scala.jdk.CollectionConverters.*
 
 final class ReplicatedCleanupIntegrationSuite extends FunSuite:
@@ -116,6 +117,14 @@ final class ReplicatedCleanupIntegrationSuite extends FunSuite:
       cluster.nodes.forall(node => cluster.broker(node.id).healthSnapshot.ready)
     }
 
+  private def awaitCondition(description: String)(condition: => Boolean): Unit =
+    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10L)
+    var satisfied = condition
+    while !satisfied && System.nanoTime() < deadline do
+      Thread.sleep(20L)
+      satisfied = condition
+    assert(satisfied, s"timed out waiting for $description")
+
   private def cleanupCluster(): FaultCluster =
     FaultCluster(
       3,
@@ -139,6 +148,16 @@ final class ReplicatedCleanupIntegrationSuite extends FunSuite:
       producer.flush()
     finally producer.close(Duration.ofSeconds(5))
 
+  private def producerProperties(bootstrap: String): Properties =
+    val properties = Properties()
+    properties.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap)
+    properties.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, classOf[ByteArraySerializer].getName)
+    properties.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, classOf[ByteArraySerializer].getName)
+    properties.put(ProducerConfig.ACKS_CONFIG, "all")
+    properties.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "true")
+    properties.put(ProducerConfig.MAX_IN_FLIGHT_REQUESTS_PER_CONNECTION, "1")
+    properties
+
   private def readStartOffset(bootstrap: String): Long =
     val consumer = KafkaConsumer[Array[Byte], Array[Byte]](consumerProperties(bootstrap))
     try
@@ -147,6 +166,14 @@ final class ReplicatedCleanupIntegrationSuite extends FunSuite:
       consumer.seekToBeginning(java.util.List.of(partition))
       consumer.position(partition)
     finally consumer.close()
+
+  private def consumerProperties(bootstrap: String): Properties =
+    val properties = Properties()
+    properties.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap)
+    properties.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, classOf[ByteArrayDeserializer].getName)
+    properties.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, classOf[ByteArrayDeserializer].getName)
+    properties.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest")
+    properties
 
   private def segmentBases(directory: java.nio.file.Path): Vector[Long] =
     val partition = directory.resolve(Topic).resolve("partition-0")
@@ -176,9 +203,9 @@ final class ReplicatedCleanupIntegrationSuite extends FunSuite:
     awaitIsrIds(admin, Set(1, 2, 3))
 
   private def awaitIsrIds(
-      admin: Admin,
-      expected: Set[Int]
-  ): org.apache.kafka.common.TopicPartitionInfo =
+                           admin: Admin,
+                           expected: Set[Int]
+                         ): org.apache.kafka.common.TopicPartitionInfo =
     var result: Option[org.apache.kafka.common.TopicPartitionInfo] = None
     awaitCondition(s"ISR ${expected.toVector.sorted.mkString(",")}") {
       val info = admin.describeTopics(java.util.List.of(Topic)).allTopicNames().get(5, TimeUnit.SECONDS)
@@ -188,35 +215,9 @@ final class ReplicatedCleanupIntegrationSuite extends FunSuite:
     }
     result.get
 
-  private def awaitCondition(description: String)(condition: => Boolean): Unit =
-    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10L)
-    var satisfied = condition
-    while !satisfied && System.nanoTime() < deadline do
-      Thread.sleep(20L)
-      satisfied = condition
-    assert(satisfied, s"timed out waiting for $description")
-
   private def adminProperties(bootstrap: String): Properties =
     val properties = Properties()
     properties.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap)
     properties.put(AdminClientConfig.REQUEST_TIMEOUT_MS_CONFIG, "3000")
     properties.put(AdminClientConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, "10000")
-    properties
-
-  private def producerProperties(bootstrap: String): Properties =
-    val properties = Properties()
-    properties.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap)
-    properties.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, classOf[ByteArraySerializer].getName)
-    properties.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, classOf[ByteArraySerializer].getName)
-    properties.put(ProducerConfig.ACKS_CONFIG, "all")
-    properties.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "true")
-    properties.put(ProducerConfig.MAX_IN_FLIGHT_REQUESTS_PER_CONNECTION, "1")
-    properties
-
-  private def consumerProperties(bootstrap: String): Properties =
-    val properties = Properties()
-    properties.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap)
-    properties.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, classOf[ByteArrayDeserializer].getName)
-    properties.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, classOf[ByteArrayDeserializer].getName)
-    properties.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest")
     properties

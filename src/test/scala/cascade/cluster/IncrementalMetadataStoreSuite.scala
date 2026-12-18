@@ -1,10 +1,12 @@
 package cascade.cluster
 
 import cascade.protocol.ByteCursor
-import java.nio.file.{Files, Path}
 import munit.FunSuite
 
+import java.nio.file.{Files, Path}
+
 final class IncrementalMetadataStoreSuite extends FunSuite:
+
   import MetadataDeltaFixture.*
 
   private def withJournal(test: Path => Unit): Unit =

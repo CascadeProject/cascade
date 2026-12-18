@@ -1,5 +1,12 @@
 package cascade.qualification
 
+import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, NewTopic}
+import org.apache.kafka.clients.consumer.{ConsumerConfig, KafkaConsumer}
+import org.apache.kafka.clients.producer.{KafkaProducer, ProducerConfig, ProducerRecord}
+import org.apache.kafka.common.TopicPartition
+import org.apache.kafka.common.errors.TopicExistsException
+import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer}
+
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets
@@ -9,12 +16,6 @@ import java.security.MessageDigest
 import java.time.Duration
 import java.util.Properties
 import java.util.concurrent.TimeUnit
-import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, NewTopic}
-import org.apache.kafka.clients.consumer.{ConsumerConfig, KafkaConsumer}
-import org.apache.kafka.clients.producer.{KafkaProducer, ProducerConfig, ProducerRecord}
-import org.apache.kafka.common.TopicPartition
-import org.apache.kafka.common.errors.TopicExistsException
-import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer}
 import scala.jdk.CollectionConverters.*
 
 /**
@@ -22,20 +23,11 @@ import scala.jdk.CollectionConverters.*
  * run `write`, cut host/device power externally, restart the cluster, then run `verify`.
  */
 object PowerLossProbe:
-  private final case class Config(
-      mode: String = "",
-      bootstrap: String = "",
-      topic: String = "cascade-power-loss",
-      evidence: Path = Paths.get("power-loss.evidence"),
-      durationSeconds: Long = Long.MaxValue,
-      payloadBytes: Int = 1024
-  )
-
   def main(arguments: Array[String]): Unit =
     val config = parse(arguments.toList, Config())
     require(config.bootstrap.nonEmpty, "--bootstrap is required")
     config.mode match
-      case "write"  => writeUntilInterrupted(config)
+      case "write" => writeUntilInterrupted(config)
       case "verify" => verify(config)
       case _ => throw IllegalArgumentException("--mode must be write or verify")
 
@@ -150,3 +142,12 @@ object PowerLossProbe:
 
   private def sha256(value: Array[Byte]): String =
     MessageDigest.getInstance("SHA-256").digest(value).map(byte => f"${byte & 0xff}%02x").mkString
+
+  private final case class Config(
+                                   mode: String = "",
+                                   bootstrap: String = "",
+                                   topic: String = "cascade-power-loss",
+                                   evidence: Path = Paths.get("power-loss.evidence"),
+                                   durationSeconds: Long = Long.MaxValue,
+                                   payloadBytes: Int = 1024
+                                 )

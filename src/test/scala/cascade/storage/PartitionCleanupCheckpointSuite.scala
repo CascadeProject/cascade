@@ -1,8 +1,9 @@
 package cascade.storage
 
 import cascade.protocol.ProtocolException
-import java.nio.file.{Files, StandardOpenOption}
 import munit.FunSuite
+
+import java.nio.file.{Files, StandardOpenOption}
 import scala.jdk.CollectionConverters.*
 
 final class PartitionCleanupCheckpointSuite extends FunSuite:

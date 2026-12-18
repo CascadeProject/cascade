@@ -1,16 +1,17 @@
 package cascade.qualification
 
-import java.nio.ByteBuffer
-import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
-import java.time.Duration
-import java.util.{Collections, Properties}
-import java.util.concurrent.TimeUnit
 import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, NewTopic}
 import org.apache.kafka.clients.consumer.{CloseOptions, ConsumerConfig, KafkaConsumer, OffsetAndMetadata}
 import org.apache.kafka.clients.producer.{KafkaProducer, ProducerConfig, ProducerRecord}
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer}
+
+import java.nio.ByteBuffer
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.time.Duration
+import java.util.concurrent.TimeUnit
+import java.util.{Collections, Properties}
 import scala.jdk.CollectionConverters.*
 import scala.util.Try
 
@@ -60,6 +61,28 @@ object MultiHostLedger:
     finally producer.close(Duration.ofSeconds(5))
     println(s"CASCADE_MULTI_HOST_RESULT {\"action\":\"produce\",\"start\":$start,\"count\":$count,\"last_offset\":${start + count - 1L}}")
 
+  private def adminProperties(bootstrap: String): Properties =
+    val properties = Properties()
+    properties.setProperty(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap)
+    properties.setProperty(AdminClientConfig.REQUEST_TIMEOUT_MS_CONFIG, "10000")
+    properties.setProperty(AdminClientConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, "30000")
+    properties
+
+  private def producerProperties(bootstrap: String): Properties =
+    val properties = Properties()
+    properties.setProperty(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap)
+    properties.setProperty(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, classOf[ByteArraySerializer].getName)
+    properties.setProperty(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, classOf[ByteArraySerializer].getName)
+    properties.setProperty(ProducerConfig.ACKS_CONFIG, "all")
+    properties.setProperty(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "true")
+    properties.setProperty(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, "10000")
+    properties.setProperty(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, "30000")
+    properties
+
+  private def key(index: Int): Array[Byte] = f"mh-key-$index%08d".getBytes(StandardCharsets.UTF_8)
+
+  private def value(index: Int): Array[Byte] = f"mh-value-$index%08d".getBytes(StandardCharsets.UTF_8)
+
   private def awaitIsr(bootstrap: String, topic: String, replicas: Int): Unit =
     require(replicas >= 1 && replicas <= 3, "expected ISR must be between one and three")
     val admin = Admin.create(adminProperties(bootstrap))
@@ -97,6 +120,13 @@ object MultiHostLedger:
     require(rejected, "a write was acknowledged while two of three failure domains were unavailable")
     println("CASCADE_MULTI_HOST_RESULT {\"action\":\"expect-unavailable\",\"acknowledged\":false}")
 
+  private def unavailableProducerProperties(bootstrap: String): Properties =
+    val properties = producerProperties(bootstrap)
+    properties.setProperty(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, "3000")
+    properties.setProperty(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, "10000")
+    properties.setProperty(ProducerConfig.MAX_BLOCK_MS_CONFIG, "5000")
+    properties
+
   private def verify(bootstrap: String, topic: String, count: Int): Unit =
     val group = s"multi-host-verifier-$topic"
     val partition = TopicPartition(topic, 0)
@@ -131,12 +161,6 @@ object MultiHostLedger:
         s"\"previous_committed_offset\":$previousCommitted,\"committed_offset\":$count,\"ledger_sha256\":\"$checksum\"}"
     )
 
-  private def validate(bootstrap: String, topic: String, start: Int, count: Int): Unit =
-    require(bootstrap.nonEmpty, "bootstrap address is required")
-    require(topic.matches("[a-zA-Z0-9._-]{1,249}"), "topic is invalid")
-    require(start >= 0, "start offset cannot be negative")
-    require(count >= 1 && Math.addExact(start, count) <= 1_000_000, "ledger range is invalid")
-
   private[qualification] def checksumFor(count: Int): String =
     val digest = MessageDigest.getInstance("SHA-256")
     (0 until count).foreach(index => updateDigest(digest, index.toLong, key(index), value(index)))
@@ -149,34 +173,7 @@ object MultiHostLedger:
     digest.update(ByteBuffer.allocate(java.lang.Integer.BYTES).putInt(value.length).array())
     digest.update(value)
 
-  private def key(index: Int): Array[Byte] = f"mh-key-$index%08d".getBytes(StandardCharsets.UTF_8)
-  private def value(index: Int): Array[Byte] = f"mh-value-$index%08d".getBytes(StandardCharsets.UTF_8)
   private def hex(bytes: Array[Byte]): String = bytes.map(value => f"${value & 0xff}%02x").mkString
-
-  private def adminProperties(bootstrap: String): Properties =
-    val properties = Properties()
-    properties.setProperty(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap)
-    properties.setProperty(AdminClientConfig.REQUEST_TIMEOUT_MS_CONFIG, "10000")
-    properties.setProperty(AdminClientConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, "30000")
-    properties
-
-  private def producerProperties(bootstrap: String): Properties =
-    val properties = Properties()
-    properties.setProperty(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap)
-    properties.setProperty(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, classOf[ByteArraySerializer].getName)
-    properties.setProperty(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, classOf[ByteArraySerializer].getName)
-    properties.setProperty(ProducerConfig.ACKS_CONFIG, "all")
-    properties.setProperty(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "true")
-    properties.setProperty(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, "10000")
-    properties.setProperty(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, "30000")
-    properties
-
-  private def unavailableProducerProperties(bootstrap: String): Properties =
-    val properties = producerProperties(bootstrap)
-    properties.setProperty(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, "3000")
-    properties.setProperty(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, "10000")
-    properties.setProperty(ProducerConfig.MAX_BLOCK_MS_CONFIG, "5000")
-    properties
 
   private def consumerProperties(bootstrap: String, group: String): Properties =
     val properties = Properties()
@@ -188,3 +185,9 @@ object MultiHostLedger:
     properties.setProperty(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest")
     properties.setProperty(ConsumerConfig.ISOLATION_LEVEL_CONFIG, "read_committed")
     properties
+
+  private def validate(bootstrap: String, topic: String, start: Int, count: Int): Unit =
+    require(bootstrap.nonEmpty, "bootstrap address is required")
+    require(topic.matches("[a-zA-Z0-9._-]{1,249}"), "topic is invalid")
+    require(start >= 0, "start offset cannot be negative")
+    require(count >= 1 && Math.addExact(start, count) <= 1_000_000, "ledger range is invalid")

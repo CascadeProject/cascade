@@ -1,13 +1,15 @@
 package cascade.cluster
 
 import cascade.protocol.ProtocolException
+import munit.FunSuite
+
 import java.nio.file.{Files, Path}
 import java.util.concurrent.{Callable, Executors, TimeUnit}
-import munit.FunSuite
 import scala.jdk.CollectionConverters.*
 
 object ShardStorageFixture:
   val active = MetadataDeltaFixture.base.copy(featureLevels = PeerCapabilities.Current.featureLevels)
+
   def withDirectory(test: Path => Unit): Unit =
     val directory = Files.createTempDirectory("cascade-shard-storage")
     try test(directory)
@@ -17,6 +19,7 @@ object ShardStorageFixture:
       finally paths.close()
 
 final class ShardObjectStoreSuite extends FunSuite:
+
   import ShardStorageFixture.*
 
   test("different shards prepare concurrently and identical objects are forced only once") {

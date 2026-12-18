@@ -1,10 +1,11 @@
 package cascade.storage
 
 import cascade.protocol.ProtocolException
+import munit.FunSuite
+
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.util.zip.CRC32C
-import munit.FunSuite
 import scala.jdk.CollectionConverters.*
 
 final class ProducerStateCheckpointSuite extends FunSuite:
@@ -71,13 +72,13 @@ final class ProducerStateCheckpointSuite extends FunSuite:
   }
 
   private def batch(
-      offset: Long,
-      producerId: Long,
-      epoch: Short,
-      sequence: Int,
-      transactional: Boolean = false,
-      control: Boolean = false
-  ): RecordBatchMetadata =
+                     offset: Long,
+                     producerId: Long,
+                     epoch: Short,
+                     sequence: Int,
+                     transactional: Boolean = false,
+                     control: Boolean = false
+                   ): RecordBatchMetadata =
     RecordBatchMetadata(
       offset,
       offset,

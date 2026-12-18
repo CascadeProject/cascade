@@ -1,6 +1,12 @@
 package cascade.fault
 
 import cascade.broker.{BrokerConfig, KafkaBroker, RecoveryMode}
+import munit.FunSuite
+import org.apache.kafka.clients.consumer.{ConsumerConfig, KafkaConsumer, OffsetAndMetadata}
+import org.apache.kafka.clients.producer.{KafkaProducer, ProducerConfig, ProducerRecord}
+import org.apache.kafka.common.TopicPartition
+import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer}
+
 import java.net.ServerSocket
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -8,11 +14,6 @@ import java.nio.file.StandardOpenOption.APPEND
 import java.time.Duration
 import java.util.Properties
 import java.util.concurrent.TimeUnit
-import munit.FunSuite
-import org.apache.kafka.clients.consumer.{ConsumerConfig, KafkaConsumer, OffsetAndMetadata}
-import org.apache.kafka.clients.producer.{KafkaProducer, ProducerConfig, ProducerRecord}
-import org.apache.kafka.common.TopicPartition
-import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer}
 import scala.jdk.CollectionConverters.*
 
 final class BrokerProcessSuite extends FunSuite:
@@ -190,6 +191,13 @@ final class BrokerProcessSuite extends FunSuite:
     try producer.send(ProducerRecord(topic, value.getBytes(StandardCharsets.UTF_8))).get(10, TimeUnit.SECONDS).offset()
     finally producer.close(Duration.ofSeconds(5))
 
+  private def transactionalProducerProperties(bootstrap: String, transactionalId: String): Properties =
+    val values = producerProperties(bootstrap)
+    values.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "true")
+    values.put(ProducerConfig.TRANSACTIONAL_ID_CONFIG, transactionalId)
+    values.put(ProducerConfig.TRANSACTION_TIMEOUT_CONFIG, "30000")
+    values
+
   private def producerProperties(bootstrap: String): Properties =
     val values = Properties()
     values.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap)
@@ -200,11 +208,10 @@ final class BrokerProcessSuite extends FunSuite:
     values.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, "3000")
     values
 
-  private def transactionalProducerProperties(bootstrap: String, transactionalId: String): Properties =
-    val values = producerProperties(bootstrap)
-    values.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "true")
-    values.put(ProducerConfig.TRANSACTIONAL_ID_CONFIG, transactionalId)
-    values.put(ProducerConfig.TRANSACTION_TIMEOUT_CONFIG, "30000")
+  private def groupConsumerProperties(bootstrap: String, groupId: String): Properties =
+    val values = consumerProperties(bootstrap)
+    values.put(ConsumerConfig.GROUP_ID_CONFIG, groupId)
+    values.put("group.protocol", "classic")
     values
 
   private def consumerProperties(bootstrap: String, readCommitted: Boolean = false): Properties =
@@ -216,12 +223,6 @@ final class BrokerProcessSuite extends FunSuite:
     values.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest")
     values.put(ConsumerConfig.REQUEST_TIMEOUT_MS_CONFIG, "3000")
     values.put(ConsumerConfig.ISOLATION_LEVEL_CONFIG, if readCommitted then "read_committed" else "read_uncommitted")
-    values
-
-  private def groupConsumerProperties(bootstrap: String, groupId: String): Properties =
-    val values = consumerProperties(bootstrap)
-    values.put(ConsumerConfig.GROUP_ID_CONFIG, groupId)
-    values.put("group.protocol", "classic")
     values
 
   private def freePort(): Int =

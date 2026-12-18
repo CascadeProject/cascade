@@ -2,28 +2,26 @@ package cascade.e2e
 
 import cascade.TestRecordBatch
 import cascade.broker.{BrokerConfig, KafkaBroker}
-import cascade.cluster.{ClusterNode, InternalApi, MetadataCodec, PeerClient, VoterDirectoryId}
+import cascade.cluster.*
 import cascade.protocol.{ByteWriter, Errors}
-import cascade.storage.{CleanupPolicy, FlushPolicy, PartitionLog, StorageLifecycleConfig, TopicLifecyclePolicy}
+import cascade.storage.*
+import munit.FunSuite
+import org.apache.kafka.clients.admin.*
+import org.apache.kafka.clients.consumer.*
+import org.apache.kafka.clients.producer.{KafkaProducer, ProducerConfig, ProducerRecord}
+import org.apache.kafka.common.config.ConfigResource
+import org.apache.kafka.common.errors.*
+import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer}
+import org.apache.kafka.common.{TopicPartition, Uuid}
+
+import java.net.ServerSocket
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, NoSuchFileException}
-import java.net.ServerSocket
 import java.time.Duration
-import java.util.Collection
-import java.util.Optional
-import java.util.Properties
-import java.util.regex.Pattern
+import java.util.{Collection, Optional, Properties}
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
-import java.util.concurrent.{Callable, ConcurrentHashMap, CountDownLatch, ExecutionException, Executors, TimeUnit}
-import munit.FunSuite
-import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, AlterConfigOp, ConfigEntry, NewPartitionReassignment, NewTopic, RaftVoterEndpoint, TransactionState}
-import org.apache.kafka.clients.consumer.{ConsumerConfig, ConsumerGroupMetadata, KafkaConsumer, OffsetAndMetadata}
-import org.apache.kafka.clients.consumer.ConsumerRebalanceListener
-import org.apache.kafka.clients.producer.{KafkaProducer, ProducerConfig, ProducerRecord}
-import org.apache.kafka.common.{TopicPartition, Uuid}
-import org.apache.kafka.common.config.ConfigResource
-import org.apache.kafka.common.errors.{FencedInstanceIdException, GroupIdNotFoundException, GroupNotEmptyException, InvalidReplicaAssignmentException, NoReassignmentInProgressException}
-import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer}
+import java.util.concurrent.*
+import java.util.regex.Pattern
 import scala.jdk.CollectionConverters.*
 
 final class KafkaClientEndToEndSuite extends FunSuite:
@@ -352,6 +350,7 @@ final class KafkaClientEndToEndSuite extends FunSuite:
                   java.util.List.of("rebalance-events"),
                   new ConsumerRebalanceListener:
                     override def onPartitionsRevoked(partitions: Collection[TopicPartition]): Unit = ()
+
                     override def onPartitionsAssigned(partitions: Collection[TopicPartition]): Unit =
                       if !partitions.isEmpty && assigned(worker).compareAndSet(false, true) then bothAssigned.countDown()
                 )
@@ -1449,6 +1448,7 @@ final class KafkaClientEndToEndSuite extends FunSuite:
     val abortedValue = "aborted-" + "a" * 1500
     val obsoleteValue = "obsolete-" + "o" * 1500
     val latestValue = "latest-" + "l" * 1500
+
     def compactingBroker(): KafkaBroker = KafkaBroker(BrokerConfig(
       bindHost = "127.0.0.1",
       port = 0,
@@ -1492,6 +1492,7 @@ final class KafkaClientEndToEndSuite extends FunSuite:
 
         val partitionDirectory = directory.resolve(topic).resolve("partition-0")
         val checkpoint = partitionDirectory.resolve("producer-state.checkpoint")
+
         def obsoleteBatchRemains: Boolean =
           val paths = Files.list(partitionDirectory)
           try paths.iterator().asScala
@@ -1501,6 +1502,7 @@ final class KafkaClientEndToEndSuite extends FunSuite:
               catch case _: NoSuchFileException => false
             }
           finally paths.close()
+
         val deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos
         while (!Files.exists(checkpoint) || obsoleteBatchRemains) && System.nanoTime() < deadline do Thread.sleep(10L)
         assert(Files.exists(checkpoint), "compaction lifecycle did not checkpoint producer state")
@@ -1702,17 +1704,6 @@ final class KafkaClientEndToEndSuite extends FunSuite:
       deleteTree(directory)
   }
 
-  private def producerProperties(bootstrapServers: String): Properties =
-    val properties = Properties()
-    properties.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers)
-    properties.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, classOf[ByteArraySerializer].getName)
-    properties.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, classOf[ByteArraySerializer].getName)
-    properties.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "false")
-    properties.put(ProducerConfig.ACKS_CONFIG, "all")
-    properties.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, "10000")
-    properties.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, "5000")
-    properties
-
   private def transactionalProducerProperties(bootstrapServers: String, transactionalId: String): Properties =
     val properties = producerProperties(bootstrapServers)
     properties.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "true")
@@ -1731,6 +1722,19 @@ final class KafkaClientEndToEndSuite extends FunSuite:
     properties.put(AdminClientConfig.REQUEST_TIMEOUT_MS_CONFIG, "5000")
     properties
 
+  private def groupConsumerProperties(
+                                       bootstrapServers: String,
+                                       groupId: String = "cascade-workers",
+                                       maxPollRecords: Int = 500
+                                     ): Properties =
+    val properties = consumerProperties(bootstrapServers)
+    properties.put(ConsumerConfig.GROUP_ID_CONFIG, groupId)
+    properties.put("group.protocol", "classic")
+    properties.put(ConsumerConfig.SESSION_TIMEOUT_MS_CONFIG, "10000")
+    properties.put(ConsumerConfig.HEARTBEAT_INTERVAL_MS_CONFIG, "1000")
+    properties.put(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, maxPollRecords.toString)
+    properties
+
   private def consumerProperties(bootstrapServers: String, readCommitted: Boolean = false): Properties =
     val properties = Properties()
     properties.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers)
@@ -1744,19 +1748,6 @@ final class KafkaClientEndToEndSuite extends FunSuite:
       ConsumerConfig.ISOLATION_LEVEL_CONFIG,
       if readCommitted then "read_committed" else "read_uncommitted"
     )
-    properties
-
-  private def groupConsumerProperties(
-      bootstrapServers: String,
-      groupId: String = "cascade-workers",
-      maxPollRecords: Int = 500
-  ): Properties =
-    val properties = consumerProperties(bootstrapServers)
-    properties.put(ConsumerConfig.GROUP_ID_CONFIG, groupId)
-    properties.put("group.protocol", "classic")
-    properties.put(ConsumerConfig.SESSION_TIMEOUT_MS_CONFIG, "10000")
-    properties.put(ConsumerConfig.HEARTBEAT_INTERVAL_MS_CONFIG, "1000")
-    properties.put(ConsumerConfig.MAX_POLL_RECORDS_CONFIG, maxPollRecords.toString)
     properties
 
   private def pollValues(consumer: KafkaConsumer[Array[Byte], Array[Byte]], expected: Int): Vector[String] =
@@ -1780,12 +1771,12 @@ final class KafkaClientEndToEndSuite extends FunSuite:
     assert(!consumer.assignment().isEmpty, "the consumer did not receive an assignment")
 
   private def produceValue(
-      bootstrapServers: String,
-      topic: String,
-      partition: Int,
-      value: String,
-      expectedOffset: Long
-  ): Unit =
+                            bootstrapServers: String,
+                            topic: String,
+                            partition: Int,
+                            value: String,
+                            expectedOffset: Long
+                          ): Unit =
     val producer = KafkaProducer[Array[Byte], Array[Byte]](producerProperties(bootstrapServers))
     try
       val metadata = producer.send(
@@ -1799,12 +1790,23 @@ final class KafkaClientEndToEndSuite extends FunSuite:
       assertEquals(metadata.offset(), expectedOffset)
     finally producer.close(Duration.ofSeconds(5))
 
+  private def producerProperties(bootstrapServers: String): Properties =
+    val properties = Properties()
+    properties.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers)
+    properties.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, classOf[ByteArraySerializer].getName)
+    properties.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, classOf[ByteArraySerializer].getName)
+    properties.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "false")
+    properties.put(ProducerConfig.ACKS_CONFIG, "all")
+    properties.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, "10000")
+    properties.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, "5000")
+    properties
+
   private def awaitInSyncReplicas(
-      admin: Admin,
-      topic: String,
-      partition: Int,
-      expected: Set[Int]
-  ): Unit =
+                                   admin: Admin,
+                                   topic: String,
+                                   partition: Int,
+                                   expected: Set[Int]
+                                 ): Unit =
     val deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos
     var actual = Set.empty[Int]
     while actual != expected && System.nanoTime() < deadline do
@@ -1817,11 +1819,11 @@ final class KafkaClientEndToEndSuite extends FunSuite:
     assertEquals(actual, expected)
 
   private def awaitReplicaMembership(
-      admin: Admin,
-      topicPartition: TopicPartition,
-      expectedReplicas: Set[Int],
-      expectedInSync: Set[Int]
-  ): Unit =
+                                      admin: Admin,
+                                      topicPartition: TopicPartition,
+                                      expectedReplicas: Set[Int],
+                                      expectedInSync: Set[Int]
+                                    ): Unit =
     val deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos
     var replicas = Set.empty[Int]
     var inSync = Set.empty[Int]

@@ -1,14 +1,15 @@
 package cascade.e2e
 
-import java.nio.charset.StandardCharsets
-import java.time.Duration
-import java.util.{Collections, Properties, UUID}
-import java.util.concurrent.TimeUnit
 import org.apache.kafka.clients.admin.{AdminClient, AdminClientConfig}
 import org.apache.kafka.clients.consumer.{ConsumerConfig, KafkaConsumer}
 import org.apache.kafka.clients.producer.{KafkaProducer, ProducerConfig, ProducerRecord}
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer}
+
+import java.nio.charset.StandardCharsets
+import java.time.Duration
+import java.util.concurrent.TimeUnit
+import java.util.{Collections, Properties, UUID}
 import scala.collection.mutable
 import scala.jdk.CollectionConverters.*
 

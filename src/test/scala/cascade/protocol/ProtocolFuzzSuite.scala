@@ -2,14 +2,15 @@ package cascade.protocol
 
 import cascade.broker.{BrokerConfig, KafkaBroker}
 import cascade.operations.OperationsConfig
+import munit.FunSuite
+import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, NewTopic}
+
 import java.io.{BufferedOutputStream, DataOutputStream}
 import java.net.Socket
 import java.nio.file.{Files, Path}
 import java.time.Duration
-import java.util.{Properties, Random}
 import java.util.concurrent.TimeUnit
-import munit.FunSuite
-import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, NewTopic}
+import java.util.{Properties, Random}
 import scala.jdk.CollectionConverters.*
 
 final class ProtocolFuzzSuite extends FunSuite:

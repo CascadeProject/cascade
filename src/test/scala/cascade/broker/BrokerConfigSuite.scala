@@ -1,9 +1,10 @@
 package cascade.broker
 
+import cascade.security.*
 import cascade.storage.{CleanupPolicy, FlushPolicy}
-import cascade.security.{JwtAlgorithm, PeerSecurityProtocol, SaslMechanism, SecurityProtocol, TlsClientAuth}
-import java.nio.file.Files
 import munit.FunSuite
+
+import java.nio.file.Files
 
 final class BrokerConfigSuite extends FunSuite:
   test("parses bounded coordinator publication settings") {

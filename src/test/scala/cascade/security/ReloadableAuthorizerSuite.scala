@@ -1,7 +1,8 @@
 package cascade.security
 
-import java.nio.file.Files
 import munit.FunSuite
+
+import java.nio.file.Files
 
 final class ReloadableAuthorizerSuite extends FunSuite:
   test("bootstraps a deny-by-default ACL file for an authorized administrator") {

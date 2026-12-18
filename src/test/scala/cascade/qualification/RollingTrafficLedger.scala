@@ -32,4 +32,5 @@ private[qualification] final class RollingTrafficLedger:
   }
 
   def expectedValues: Vector[String] = synchronized(values.toVector)
+
   def size: Int = synchronized(values.size)

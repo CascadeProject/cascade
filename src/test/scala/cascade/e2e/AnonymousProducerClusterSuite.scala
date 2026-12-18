@@ -4,13 +4,14 @@ import cascade.cluster.ClusterNode
 import cascade.coordinator.CoordinatorProbe
 import cascade.fault.FaultCluster
 import cascade.protocol.{ByteCursor, ByteWriter, Errors}
+import munit.FunSuite
+import org.apache.kafka.clients.producer.{KafkaProducer, ProducerRecord}
+import org.apache.kafka.common.serialization.ByteArraySerializer
+
 import java.io.{DataInputStream, DataOutputStream}
 import java.net.Socket
 import java.util.Properties
 import java.util.concurrent.TimeUnit
-import org.apache.kafka.clients.producer.{KafkaProducer, ProducerRecord}
-import org.apache.kafka.common.serialization.ByteArraySerializer
-import munit.FunSuite
 
 final class AnonymousProducerClusterSuite extends FunSuite:
   private def allocate(node: ClusterNode): (Short, Long) =

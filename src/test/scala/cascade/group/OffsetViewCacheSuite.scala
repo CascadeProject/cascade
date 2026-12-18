@@ -1,7 +1,8 @@
 package cascade.group
 
-import java.nio.file.Files
 import munit.FunSuite
+
+import java.nio.file.Files
 
 final class OffsetViewCacheSuite extends FunSuite:
   private def value(group: String, offset: Long, at: Long = 42L) =

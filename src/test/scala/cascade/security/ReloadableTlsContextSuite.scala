@@ -1,9 +1,10 @@
 package cascade.security
 
-import java.nio.file.{Files, StandardCopyOption}
-import java.nio.charset.StandardCharsets
-import java.util.concurrent.atomic.AtomicInteger
 import munit.FunSuite
+
+import java.nio.charset.StandardCharsets
+import java.nio.file.{Files, StandardCopyOption}
+import java.util.concurrent.atomic.AtomicInteger
 
 final class ReloadableTlsContextSuite extends FunSuite:
   test("installs a changed key store as one new TLS generation") {

@@ -1,33 +1,34 @@
 package cascade.performance
 
-import java.lang.management.ManagementFactory
-import java.nio.ByteBuffer
-import java.nio.file.{Files, Path}
-import java.time.Duration
-import java.util.{Arrays, Properties}
-import java.util.concurrent.{Callable, Executors, TimeUnit}
-import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
 import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, NewTopic}
 import org.apache.kafka.clients.consumer.{ConsumerConfig, KafkaConsumer}
 import org.apache.kafka.clients.producer.{KafkaProducer, ProducerConfig, ProducerRecord}
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer}
+
+import java.lang.management.ManagementFactory
+import java.nio.ByteBuffer
+import java.nio.file.{Files, Path}
+import java.time.Duration
+import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
+import java.util.concurrent.{Callable, Executors, TimeUnit}
+import java.util.{Arrays, Properties}
 import scala.jdk.CollectionConverters.*
 
 final case class KafkaComparisonConfig(
-    engine: String,
-    bootstrapServers: String,
-    topic: String,
-    records: Int = 250_000,
-    warmupRecords: Int = 25_000,
-    payloadBytes: Int = 1024,
-    partitions: Int = 8,
-    replicationFactor: Short = 1,
-    producers: Int = 4,
-    compression: String = "lz4",
-    acks: String = "all",
-    output: Option[Path] = None
-):
+                                        engine: String,
+                                        bootstrapServers: String,
+                                        topic: String,
+                                        records: Int = 250_000,
+                                        warmupRecords: Int = 25_000,
+                                        payloadBytes: Int = 1024,
+                                        partitions: Int = 8,
+                                        replicationFactor: Short = 1,
+                                        producers: Int = 4,
+                                        compression: String = "lz4",
+                                        acks: String = "all",
+                                        output: Option[Path] = None
+                                      ):
   require(engine.matches("[A-Za-z0-9._-]+"), "engine must be a short identifier")
   require(records > 0 && warmupRecords >= 0, "record counts must be valid")
   require(payloadBytes >= java.lang.Long.BYTES, "payload must hold the verification index")
@@ -51,40 +52,41 @@ object KafkaComparisonConfig:
       case "--topic" :: value :: tail => loop(tail, Some(required(config).copy(topic = value)))
       case "--output" :: value :: tail => loop(tail, Some(required(config).copy(output = Some(Path.of(value)))))
       case option :: _ => throw IllegalArgumentException(s"unknown, incomplete, or out-of-order option: $option")
+
     loop(arguments.toList, None)
 
   private def required(config: Option[KafkaComparisonConfig]): KafkaComparisonConfig =
     config.getOrElse(throw IllegalArgumentException("--engine and --bootstrap must be the first options"))
 
 final case class KafkaComparisonResult(
-    engine: String,
-    records: Int,
-    warmupRecords: Int,
-    payloadBytes: Int,
-    partitions: Int,
-    replicationFactor: Short,
-    producers: Int,
-    consumers: Int,
-    compression: String,
-    acks: String,
-    warmupMillis: Long,
-    produceMillis: Long,
-    consumeMillis: Long,
-    produceRecordsPerSecond: Double,
-    consumeRecordsPerSecond: Double,
-    endToEndRecordsPerSecond: Double,
-    p50Micros: Long,
-    p95Micros: Long,
-    p99Micros: Long,
-    consumed: Int,
-    lost: Int,
-    unexpectedDuplicates: Int,
-    clientHeapMebibytes: Double,
-    jdk: String,
-    scala: String,
-    os: String,
-    processors: Int
-):
+                                        engine: String,
+                                        records: Int,
+                                        warmupRecords: Int,
+                                        payloadBytes: Int,
+                                        partitions: Int,
+                                        replicationFactor: Short,
+                                        producers: Int,
+                                        consumers: Int,
+                                        compression: String,
+                                        acks: String,
+                                        warmupMillis: Long,
+                                        produceMillis: Long,
+                                        consumeMillis: Long,
+                                        produceRecordsPerSecond: Double,
+                                        consumeRecordsPerSecond: Double,
+                                        endToEndRecordsPerSecond: Double,
+                                        p50Micros: Long,
+                                        p95Micros: Long,
+                                        p99Micros: Long,
+                                        consumed: Int,
+                                        lost: Int,
+                                        unexpectedDuplicates: Int,
+                                        clientHeapMebibytes: Double,
+                                        jdk: String,
+                                        scala: String,
+                                        os: String,
+                                        processors: Int
+                                      ):
   def json: String =
     s"""{"engine":"$engine","records":$records,"warmup_records":$warmupRecords,"payload_bytes":$payloadBytes,"partitions":$partitions,"replication_factor":$replicationFactor,"producers":$producers,"consumers":$consumers,"compression":"$compression","acks":"$acks","warmup_ms":$warmupMillis,"produce_ms":$produceMillis,"consume_ms":$consumeMillis,"produce_records_per_second":${format(produceRecordsPerSecond)},"consume_records_per_second":${format(consumeRecordsPerSecond)},"end_to_end_records_per_second":${format(endToEndRecordsPerSecond)},"ack_p50_us":$p50Micros,"ack_p95_us":$p95Micros,"ack_p99_us":$p99Micros,"consumed":$consumed,"lost":$lost,"unexpected_duplicates":$unexpectedDuplicates,"client_heap_mib":${format(clientHeapMebibytes)},"jdk":"$jdk","scala":"$scala","os":"$os","processors":$processors}"""
 
@@ -146,8 +148,6 @@ object KafkaComparisonBenchmark:
       Runtime.getRuntime.availableProcessors()
     )
 
-  private final case class ProduceMeasurement(elapsedMillis: Long, latenciesMicros: Array[Long])
-
   private def produce(config: KafkaComparisonConfig, records: Int, measureLatency: Boolean): ProduceMeasurement =
     if records == 0 then return ProduceMeasurement(0L, Array.emptyLongArray)
     val failure = AtomicReference[Throwable]()
@@ -187,6 +187,34 @@ object KafkaComparisonBenchmark:
       executor.shutdownNow(): Unit
       executor.awaitTermination(30L, TimeUnit.SECONDS): Unit
 
+  private def payloadFor(index: Long, size: Int): Array[Byte] =
+    val bytes = Array.ofDim[Byte](size)
+    ByteBuffer.wrap(bytes).putLong(index)
+    var state = index ^ 0x9e3779b97f4a7c15L
+    var offset = java.lang.Long.BYTES
+    while offset < size do
+      state ^= state << 13
+      state ^= state >>> 7
+      state ^= state << 17
+      bytes(offset) = state.toByte
+      offset += 1
+    bytes
+
+  private def producerProperties(config: KafkaComparisonConfig): Properties =
+    val properties = Properties()
+    properties.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, config.bootstrapServers)
+    properties.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, classOf[ByteArraySerializer].getName)
+    properties.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, classOf[ByteArraySerializer].getName)
+    properties.put(ProducerConfig.ACKS_CONFIG, config.acks)
+    properties.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "true")
+    properties.put(ProducerConfig.COMPRESSION_TYPE_CONFIG, config.compression)
+    properties.put(ProducerConfig.BATCH_SIZE_CONFIG, (128 * 1024).toString)
+    properties.put(ProducerConfig.LINGER_MS_CONFIG, "5")
+    properties.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, "120000")
+    properties
+
+  private def nanosToMillis(nanos: Long): Long = math.max(1L, TimeUnit.NANOSECONDS.toMillis(nanos))
+
   private def consume(config: KafkaComparisonConfig): (Int, Int, Long) =
     val consumer = KafkaConsumer[Array[Byte], Array[Byte]](consumerProperties(config.bootstrapServers))
     val partitions = (0 until config.partitions).map(TopicPartition(config.topic, _)).toVector
@@ -215,48 +243,6 @@ object KafkaComparisonBenchmark:
       (unique, duplicates, nanosToMillis(System.nanoTime() - started))
     finally consumer.close()
 
-  private def payloadFor(index: Long, size: Int): Array[Byte] =
-    val bytes = Array.ofDim[Byte](size)
-    ByteBuffer.wrap(bytes).putLong(index)
-    var state = index ^ 0x9e3779b97f4a7c15L
-    var offset = java.lang.Long.BYTES
-    while offset < size do
-      state ^= state << 13
-      state ^= state >>> 7
-      state ^= state << 17
-      bytes(offset) = state.toByte
-      offset += 1
-    bytes
-
-  private def percentile(values: Array[Long], fraction: Double): Long =
-    if values.isEmpty then 0L
-    else
-      val copy = values.clone()
-      Arrays.sort(copy)
-      copy(math.min(copy.length - 1, math.ceil(copy.length * fraction).toInt - 1))
-
-  private def nanosToMillis(nanos: Long): Long = math.max(1L, TimeUnit.NANOSECONDS.toMillis(nanos))
-  private def perSecond(records: Int, millis: Long): Double = records.toDouble * 1000.0 / millis.toDouble
-
-  private def adminProperties(bootstrap: String): Properties =
-    val properties = Properties()
-    properties.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap)
-    properties.put(AdminClientConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, "60000")
-    properties
-
-  private def producerProperties(config: KafkaComparisonConfig): Properties =
-    val properties = Properties()
-    properties.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, config.bootstrapServers)
-    properties.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, classOf[ByteArraySerializer].getName)
-    properties.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, classOf[ByteArraySerializer].getName)
-    properties.put(ProducerConfig.ACKS_CONFIG, config.acks)
-    properties.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "true")
-    properties.put(ProducerConfig.COMPRESSION_TYPE_CONFIG, config.compression)
-    properties.put(ProducerConfig.BATCH_SIZE_CONFIG, (128 * 1024).toString)
-    properties.put(ProducerConfig.LINGER_MS_CONFIG, "5")
-    properties.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, "120000")
-    properties
-
   private def consumerProperties(bootstrap: String): Properties =
     val properties = Properties()
     properties.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap)
@@ -266,3 +252,20 @@ object KafkaComparisonBenchmark:
     properties.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest")
     properties.put(ConsumerConfig.FETCH_MAX_BYTES_CONFIG, (64 * 1024 * 1024).toString)
     properties
+
+  private def percentile(values: Array[Long], fraction: Double): Long =
+    if values.isEmpty then 0L
+    else
+      val copy = values.clone()
+      Arrays.sort(copy)
+      copy(math.min(copy.length - 1, math.ceil(copy.length * fraction).toInt - 1))
+
+  private def perSecond(records: Int, millis: Long): Double = records.toDouble * 1000.0 / millis.toDouble
+
+  private def adminProperties(bootstrap: String): Properties =
+    val properties = Properties()
+    properties.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap)
+    properties.put(AdminClientConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, "60000")
+    properties
+
+  private final case class ProduceMeasurement(elapsedMillis: Long, latenciesMicros: Array[Long])

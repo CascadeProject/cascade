@@ -4,6 +4,7 @@ import cascade.coordinator.{CoordinatorProbe, CoordinatorShard}
 import cascade.fault.FaultCluster
 import cascade.protocol.{ByteCursor, ByteWriter, Errors, ProtocolException}
 import munit.FunSuite
+
 import scala.util.Using
 
 final class CoordinatorStateProbeSuite extends FunSuite:
@@ -64,8 +65,8 @@ final class CoordinatorStateProbeSuite extends FunSuite:
     val valid = CoordinatorStateProbe.encode(newerShard, Errors.None, 1, 6L)
     val invalid = ByteWriter().writeShort(Errors.None).writeInt(-1).writeLong(6L).writeLong(-1L).result() ++ valid.drop(22)
     for bytes <- Vector(valid.dropRight(1), valid :+ 0.toByte, invalid,
-        CoordinatorStateProbe.encode(newerShard, Errors.None, 1, -1L),
-        CoordinatorStateProbe.encode(newerShard, Errors.UnsupportedVersion, 1, 6L)) do
+      CoordinatorStateProbe.encode(newerShard, Errors.None, 1, -1L),
+      CoordinatorStateProbe.encode(newerShard, Errors.UnsupportedVersion, 1, 6L)) do
       val client = ProbeTransport(bytes)
       intercept[ProtocolException](CoordinatorStateProbe.query(client, peer, local, 6L, 3000))
       assertEquals(client.downloads, 0)
@@ -92,14 +93,17 @@ final class CoordinatorStateProbeSuite extends FunSuite:
   }
 
   private final class ProbeTransport(
-      probeResponse: Array[Byte],
-      fullResponse: Array[Byte] = CoordinatorStateProbe.encode(newerShard, Errors.None, 0, 6L)
-  ) extends PeerTransport:
+                                      probeResponse: Array[Byte],
+                                      fullResponse: Array[Byte] = CoordinatorStateProbe.encode(newerShard, Errors.None, 0, 6L)
+                                    ) extends PeerTransport:
     var downloads = 0
+
     override def coordinatorStateProbe(node: ClusterNode, timeoutMillis: Int): ByteCursor = ByteCursor(probeResponse)
+
     override def call(node: ClusterNode, apiKey: Short, payload: Array[Byte], timeoutMillis: Int): ByteCursor =
       assertEquals(apiKey, InternalApi.CoordinatorStateQuery)
       assertEquals(payload.length, 0)
       downloads += 1
       ByteCursor(fullResponse)
+
     override def close(): Unit = ()

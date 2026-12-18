@@ -1,8 +1,7 @@
 package cascade.operations
 
-import java.net.URI
-import java.net.{InetAddress, ServerSocket}
 import java.net.http.{HttpClient, HttpRequest, HttpResponse}
+import java.net.{InetAddress, ServerSocket, URI}
 
 class OperationsServerSuite extends munit.FunSuite:
   private val token = "a-secure-operations-token-with-32-characters"
