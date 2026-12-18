@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
-    [string]$BrokerImage = 'miladsade96/cascade:1.17.0',
-    [string]$ExpectedVersion = '1.17.0',
+    [string]$BrokerImage = 'miladsade96/cascade:1.18.0',
+    [string]$ExpectedVersion = '1.18.0',
     [ValidateRange(1, 1000000)][int]$Records = 1000,
     [string]$Report,
     # Exact linux/amd64 child of the original minio/minio index sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e.

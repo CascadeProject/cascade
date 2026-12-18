@@ -5,7 +5,7 @@ replace a completed vulnerability assessment.
 
 ## Policy
 
-The 1.17.0 candidate pins the six runtime APKs explicitly.
+The 1.18.0 image pins the six runtime APKs explicitly.
 Only [musl](https://pkgs.alpinelinux.org/package/edge/main/x86_64/musl) uses the tagged Alpine edge repository
 (`1.2.6-r7`). The remaining packages, including [tzdata](https://pkgs.alpinelinux.org/package/v3.24/main/x86_64/tzdata)
 `2026f-r0`, come from the stable 3.24 repositories. An upstream package replacement must fail the build until I review
@@ -36,7 +36,7 @@ establish exploitability.
 
 ```bash
 node --test scripts/qualify-image-security.test.mjs
-node scripts/qualify-image-security.mjs miladsade96/cascade:1.17.0 1.17.0 artifacts/security-unique-run
+node scripts/qualify-image-security.mjs miladsade96/cascade:1.18.0 1.18.0 artifacts/security-unique-run
 ```
 
 The evidence directory must not already exist. `result.json` is written only after a successful scan and records the
@@ -88,9 +88,9 @@ same immutable bytes again.
 
 Docker tags 1.12.0 through 1.15.0 retain the older vulnerable musl `1.2.6-r2`. Because Docker Hub does not expose a
 per-tag deprecation field and these tags are immutable, I preserve them for history and upgrade testing, mark them
-unsupported in the version-controlled Docker Hub Overview, and direct deployments to 1.16.0.
+unsupported in the version-controlled Docker Hub Overview, and direct deployments to the current release.
 
-## 1.17.0 candidate status
+## 1.17.0: local candidate versus published image
 
 I built `miladsade96/cascade:1.17.0` from revision `528709ee4a6b9dc8c2e7999e4501192dfeb836f5`. The local image ID is
 `sha256:c9e2938e8bebd074bf4ca9ea1f048317d7804338134d590f612d578a9c1e260d`. Its non-root/runtime, packaged security,
@@ -98,9 +98,17 @@ five-language, five-Java-version, adjacent-image, restart, and object-store reco
 
 The 2026-12-10 zero-finding attempt stopped before scanning because Docker Scout was not authenticated. The evidence
 directory contains the exact OCI archive, its SPDX attestation, and the scanner log, but no SARIF or `result.json`; that
-is a blocked gate, not a clean result. I keep the image local and release-blocked until an authenticated fresh scan of
-this exact image ID reports zero findings. I do not reuse the 1.16.0 result or describe the candidate as published
-merely because its functional tests pass.
+is a blocked gate, not a clean result. The separate [tag run](https://github.com/CascadeProject/cascade/actions/runs/49543710161)
+published index `sha256:3372f9706259223295eb451cb88d7e20c1a54026d1620cde8892331c45f8b94a` on 2026-12-15
+after a fresh scan of that index found zero vulnerabilities across 15 packages.
+
+## 1.18.0 release checks
+
+The [tag workflow](https://github.com/CascadeProject/cascade/actions/workflows/container.yml?query=branch%3Av1.18.0)
+tests a rolling transition from the pinned 1.17.0 index before scanning. Publication also requires the push CI run for
+the same ref and commit to succeed. A passing build on another ref cannot substitute for the tag. I compare the
+`imageId` and `runtimeDigest` in the verification and publication reports with the registry. See the
+[release notes](releases/1.18.0.md) for the readback command.
 
 The [1.3.1 release](releases/1.3.1.md) passed this gate and an additional scan of its immutable Docker Hub reference on
 2026-09-04: zero findings, with no exceptions. Its 32 gate regression tests include scanner failures, every severity,

@@ -43,13 +43,13 @@ On Windows I can qualify the actual release image, including its declared non-ro
 readiness check, and persistent-data restart:
 
 ```powershell
-./scripts/qualify-staged-clients.ps1 -Java <Java-21-executable> -BrokerImage miladsade96/cascade:1.17.0 -ExpectedVersion 1.17.0 -GoProxy direct
+./scripts/qualify-staged-clients.ps1 -Java <Java-21-executable> -BrokerImage miladsade96/cascade:1.18.0 -ExpectedVersion 1.18.0 -GoProxy direct
 ```
 
 I run the independent Java-version matrix against the same immutable image with:
 
 ```powershell
-./scripts/qualify-java-client-versions.ps1 -BrokerImage miladsade96/cascade:1.17.0 -ExpectedVersion 1.17.0
+./scripts/qualify-java-client-versions.ps1 -BrokerImage miladsade96/cascade:1.18.0 -ExpectedVersion 1.18.0
 ```
 
 `compatibility/java/versions.txt` is the reviewed release matrix. The runner pulls its digest-pinned Maven image if

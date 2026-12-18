@@ -196,18 +196,17 @@ When I publish a performance result, I'll include the hardware, durability polic
 exact delivery count. When I claim compatibility, I'll list the API keys and versions instead of just saying "Kafka
 compatible."
 
-The most recent complete Scala/Kafka-Java run passed **701/701** tests with no failures or errors in **247 seconds**
-under coverage instrumentation. Statement coverage is **86.04%** and branch coverage is **71.74%**, above the
-fail-closed 84%/69% floors. It adds exact disaster-recovery and multi-host ledger contracts to the authenticated RF=3
-soak smoke, immutable adjacent-image checks, isolated hardened Docker topology, exact rolling traffic accounting, legacy
-producer-checkpoint duplicate recovery, five Java client releases, coordinated snapshots, replicated cleanup, producer
-state, transaction V2, magic-v2, all-codec compaction, quotas, consumers, storage, security, cluster, and fault gates.
+The [pre-release recovery merge](https://github.com/CascadeProject/cascade/actions/runs/50307628625) passed
+**760/760** Scala tests and **60/60** Node tests with **86.74%** statement and **72.50%** branch coverage, above
+the 84%/69% floors. Its [48 MiB recovery probe](authenticated-soak.md) exercises one synthetic journal. For the
+release itself, I check the [1.18.0 tag runs](releases/1.18.0.md), including the adjacent-image upgrade.
+
 The exact published 1.16.0 image passes the five Java releases and recovered 250/250 records plus committed offset 250
 from external object storage with zero observed record loss. The real 1.15.0-to-1.16.0 campaign preserved
 **1,200/1,200** records and committed offset 1,200 through rollback, 2,000 idempotent retries, leader replacement,
 compatible downgrade, and full restart.
 The [1.16.0 release notes](releases/1.16.0.md), [dated rolling report](performance/2026-10-24-adjacent-image-rolling.md),
-and [recovery/failure-domain report](performance/2026-10-27-recovery-and-failure-domains.md) record the newest
+and [recovery/failure-domain report](performance/2026-10-27-recovery-and-failure-domains.md) record that historical
 release-image evidence. The separate 256-transaction campaign verified 256 committed, 512 uncommitted, and 256 recovered
 committed values with zero mismatches.
 

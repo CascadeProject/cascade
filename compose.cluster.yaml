@@ -5,7 +5,7 @@ x-cascade-common: &cascade-common
   build:
     context: .
     args:
-      VERSION: ${CASCADE_VERSION:-1.17.0}
+      VERSION: ${CASCADE_VERSION:-1.18.0}
       REVISION: ${CASCADE_REVISION:-local}
       CREATED: ${CASCADE_CREATED:-unknown}
   init: true

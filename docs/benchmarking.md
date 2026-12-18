@@ -28,7 +28,7 @@ warm-up offsets, decodes every measured sequence number, and fails on loss, dupl
 
 ```powershell
 ./sbt.bat Test/compile
-./scripts/compare-kafka.ps1 -CascadeImage miladsade96/cascade:1.17.0 -KafkaImage apache/kafka:4.3.1 -Records 250000 -WarmupRecords 25000 -PayloadBytes 1024 -Partitions 8 -Producers 4
+./scripts/compare-kafka.ps1 -CascadeImage miladsade96/cascade:1.18.0 -KafkaImage apache/kafka:4.3.1 -Records 250000 -WarmupRecords 25000 -PayloadBytes 1024 -Partitions 8 -Producers 4
 ```
 
 Each JSON file records the complete workload, warm-up and measurement durations, produce/consume/end-to-end throughput,

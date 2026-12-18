@@ -12,9 +12,13 @@ produce, consume, administer topics, coordinate groups, and recover offsets with
 I built the broker itself with Scala 3 and the JDK. Apache Kafka's Java client is a test-only dependency that verifies
 compatibility from outside the implementation.
 
-The current release is `1.17.0` in source, deployment manifests, compatibility metadata, and the local candidate image.
-The latest published Docker Hub release remains `1.16.0` until the exact 1.17.0 image passes every release gate and its
-registry digest is recorded.
+The current release is `1.18.0`. It reduces coordinator recovery memory, recovers missed transaction decisions
+and adds resource limits to the authenticated soak runner. See the [release notes](docs/releases/1.18.0.md)
+and [container guide](docs/containers.md) for upgrade checks and the Linux/amd64 image.
+
+```bash
+docker pull miladsade96/cascade:1.18.0
+```
 
 ## What this project demonstrates
 
@@ -29,17 +33,11 @@ registry digest is recorded.
 | Resource isolation    | Connection/request admission and exact cluster-wide per-principal quotas with idle-capacity reclamation |
 | Operations            | Prometheus, health/readiness, structured events, backup/restore, Docker, and Kubernetes                 |
 
-The latest complete source qualification passed **701/701** unit, integration, Kafka-client, fault, security, storage,
-backup, soak-harness, rolling-gate, and end-to-end tests in **247 seconds** under coverage instrumentation. It measured
-**86.04% statement** and **71.74% branch coverage**, above the enforced 84%/69% floors. The authenticated RF=3 smoke
-also exercised transactions, exact replay, distributed quotas, tenant ACLs, consumer rebalancing, controller churn, live
-TLS rotation, and full-cluster restart with zero mismatches. The real 1.15.0-to-1.16.0 image campaign preserved
-**1,200/1,200** exact records and their committed offset through rollback, **2,000 measured idempotent retries**, leader
-replacement, compatible downgrade, and a full-cluster restart. The exact published 1.16.0 digest passes Kafka Java
-clients 3.9.1 through 4.3.1, and its external-object-store restore recovered 250/250 records and committed offset 250
-with zero observed record loss. The latest ten-million-record regression verified **10,000,000/10,000,000** records.
-These are development-machine results with documented boundaries, not claims of universal production capacity or
-completion of the 72-hour or independent-host gates.
+I test journal replay in a separate JVM with a **48 MiB heap**. In the [local recovery run](docs/authenticated-soak.md)
+all 3,528 acknowledged records matched before and after restart. The heap limit applies to the replay probe, not the
+whole broker. [Release CI](https://github.com/CascadeProject/cascade/actions/workflows/ci.yml?query=branch%3Av1.18.0)
+checks unit, integration and end-to-end tests, the external client matrix, rolling upgrades, coordinator failover,
+performance and coverage (84% statement and 69% branch minimums).
 
 > [!IMPORTANT]
 > Cascade is not yet a production replacement for Apache Kafka.
@@ -49,7 +47,7 @@ future cross-version-image, and dedicated-host gates explicit.
 > [!WARNING]
 > I have deprecated Docker tags `1.12.0`, `1.13.0`, `1.14.0`, and `1.15.0` because their musl `1.2.6-r2` package is
 affected by `CVE-2026-107891`. I keep those immutable tags only for historical and upgrade testing. New deployments
-should use `miladsade96/cascade:1.16.0`, whose Docker Scout result is zero findings.
+should use the current release and verify its [image and scan evidence](docs/container-security.md).
 
 ## Architecture
 
@@ -114,7 +112,7 @@ value.
 
 ```powershell
 ./sbt.bat Test/compile
-./scripts/run-failover-demo.ps1 -Image miladsade96/cascade:1.17.0 -Records 100000 `
+./scripts/run-failover-demo.ps1 -Image miladsade96/cascade:1.18.0 -Records 100000 `
   -Java 'C:\Program Files\Eclipse Adoptium\jdk-21\bin\java.exe'
 ```
 
@@ -279,7 +277,7 @@ flushing, and methodology.
 For a same-client, same-container-limit, same-payload comparison against the official Apache Kafka image:
 
 ```powershell
-./scripts/compare-kafka.ps1 -CascadeImage miladsade96/cascade:1.17.0 `
+./scripts/compare-kafka.ps1 -CascadeImage miladsade96/cascade:1.18.0 `
   -KafkaImage apache/kafka:4.3.1 -Records 250000
 ```
 

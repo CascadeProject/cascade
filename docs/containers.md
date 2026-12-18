@@ -30,11 +30,9 @@ port 9404.
 
 ## Pull and run one broker
 
-The current source and deployment candidate is `miladsade96/cascade:1.17.0` for `linux/amd64`. The latest published
-Docker Hub release remains `miladsade96/cascade:1.16.0` at immutable index digest
-`sha256:85c727ab007c3f5fbb10f0f616e27f76e5fbbea989ea90caeacc88942be30883`, with runtime manifest
-`sha256:48bd895fdb578510f823bc93d26b89c084fe6c4970f110ebe69495d05726d76e`. I keep the 1.17.0 tag local until its exact
-image passes every release gate; I do not retag older releases or move `latest` implicitly.
+I use `miladsade96/cascade:1.18.0` for `linux/amd64`. Before deployment I compare the Docker Hub index digest with
+the [tag's publication scan](releases/1.18.0.md) and pin that digest. The runtime manifest is a different digest.
+I don't retag older releases or move `latest` implicitly.
 
 Release 1.3.0 includes [shard-object storage](shard-storage.md), [bounded offset batching](offset-batching.md),
 and [cached coordinator snapshots](coordinator-snapshots.md). To reproduce an image I check out its recorded build
@@ -44,9 +42,9 @@ published-image upgrade boundary.
 `deploy/VERSION` records that deployment pin separately from the source `VERSION`. Tests permit a different pin only for
 `-SNAPSHOT` development; a release must align both files, the manifests, and the documented image commands.
 
-For 1.17.0 I use `scripts/qualify-staged-clients.ps1 -BrokerImage miladsade96/cascade:1.17.0 -ExpectedVersion 1.17.0` to
+For 1.18.0 I use `scripts/qualify-staged-clients.ps1 -BrokerImage miladsade96/cascade:1.18.0 -ExpectedVersion 1.18.0` to
 test the actual minimal candidate image, with all five pinned clients and Java restart recovery. I also run the
-five-release Java client matrix and the 1.16.0-to-1.17.0 adjacent-image campaign. These gates check the image's own
+five-release Java client matrix and the 1.17.0-to-1.18.0 adjacent-image campaign. These gates check the image's own
 user, entry point, JVM configuration, health probe, durable volumes, mixed-image quorum, and idempotent retries rather
 than substituting a JDK runtime. `scripts/qualify-image-runtime.ps1` covers TLS/SASL, secure-peer, all-codec compaction,
 magic-v2 CRC regression tests, producer/transaction recovery, and replicated cleanup while `/tmp` remains `noexec`.
@@ -68,9 +66,8 @@ its [historical qualification report](performance/2026-09-02-incremental-coordin
 measurements of 1.3.0.
 
 ```bash
-docker build --build-arg VERSION=1.17.0 --tag miladsade96/cascade:1.17.0 .
-# After I publish the qualified immutable image:
-docker pull miladsade96/cascade:1.17.0
+docker pull miladsade96/cascade:1.18.0
+docker buildx imagetools inspect miladsade96/cascade:1.18.0
 docker volume create cascade-data
 docker run --detach \
   --name cascade \
@@ -83,7 +80,7 @@ docker run --detach \
   --memory 4g \
   --publish 9092:9092 \
   --mount type=volume,source=cascade-data,target=/var/lib/cascade \
-  miladsade96/cascade:1.17.0 \
+  miladsade96/cascade:1.18.0 \
   --host 0.0.0.0 \
   --port 9092 \
   --advertised-host localhost \
@@ -240,20 +237,20 @@ set -euo pipefail
 docker login --username YOUR_DOCKERHUB_USERNAME
 docker buildx build \
   --platform linux/amd64 \
-  --build-arg VERSION=1.17.0 \
+  --build-arg VERSION=1.18.0 \
   --build-arg REVISION=GIT_COMMIT_SHA \
-  --tag YOUR_DOCKERHUB_USERNAME/cascade:1.17.0 \
+  --tag YOUR_DOCKERHUB_USERNAME/cascade:1.18.0 \
   --provenance=mode=max \
   --sbom=true \
   --load \
   .
 # Complete runtime/client/cluster qualification before this release gate.
-expected="$(docker image inspect --format '{{.Id}}' YOUR_DOCKERHUB_USERNAME/cascade:1.17.0)"
-node scripts/qualify-image-security.mjs "$expected" 1.17.0 artifacts/security-new-run
+expected="$(docker image inspect --format '{{.Id}}' YOUR_DOCKERHUB_USERNAME/cascade:1.18.0)"
+node scripts/qualify-image-security.mjs "$expected" 1.18.0 artifacts/security-new-run
 # Fail if the version tag moved away from the successfully scanned image.
-test "$(docker image inspect --format '{{.Id}}' YOUR_DOCKERHUB_USERNAME/cascade:1.17.0)" = "$expected"
-docker push YOUR_DOCKERHUB_USERNAME/cascade:1.17.0
-actual="$(docker buildx imagetools inspect YOUR_DOCKERHUB_USERNAME/cascade:1.17.0 --format '{{json .Manifest}}' | jq -r .digest)"
+test "$(docker image inspect --format '{{.Id}}' YOUR_DOCKERHUB_USERNAME/cascade:1.18.0)" = "$expected"
+docker push YOUR_DOCKERHUB_USERNAME/cascade:1.18.0
+actual="$(docker buildx imagetools inspect YOUR_DOCKERHUB_USERNAME/cascade:1.18.0 --format '{{json .Manifest}}' | jq -r .digest)"
 test "$actual" = "$expected"
 ```
 
@@ -264,7 +261,8 @@ I run [the container workflow](https://github.com/CascadeProject/cascade/actions
 Changing the GitHub owner does not rename published images.
 
 Pull requests and normal pushes to `main` cannot publish. Only a matching `v*` tag or a manual run on `main` can publish
-the explicit release version after all gates pass. The publish job loads the already-tested image archive, scans again,
+the explicit release version after all gates pass. The publish job checks CI for the exact ref and commit before
+Docker Hub login. It loads the already-tested image archive, scans again,
 and checks the remote digest; it never rebuilds, adds ARM64, or moves `latest`. Docker's containerd image store is
 required to preserve attestations through local loading/export.
 
