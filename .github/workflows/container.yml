@@ -10,13 +10,13 @@ on:
   workflow_dispatch:
     inputs:
       baseline_image:
-        description: Optional adjacent release image, for example miladsade96/cascade:1.16.0
+        description: Optional adjacent release image, for example miladsade96/cascade:1.17.0
         required: false
         type: string
       baseline_version:
         description: Version label expected on the adjacent baseline image
         required: false
-        default: "1.16.0"
+        default: "1.17.0"
         type: string
 
 permissions:
@@ -26,6 +26,9 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    env:
+      BASELINE_IMAGE: ${{ inputs.baseline_image || 'miladsade96/cascade@sha256:3372f9706259223295eb451cb88d7e20c1a54026d1620cde8892331c45f8b94a' }}
+      BASELINE_VERSION: ${{ inputs.baseline_version || '1.17.0' }}
     outputs:
       version: ${{ steps.release.outputs.version }}
     steps:
@@ -201,18 +204,13 @@ jobs:
           -Records 250
           -Report artifacts/off-cluster-restore.json
 
-      - name: Pull the requested adjacent baseline image
-        if: github.event_name == 'workflow_dispatch' && inputs.baseline_image != ''
-        env:
-          BASELINE_IMAGE: ${{ inputs.baseline_image }}
+      - name: Pull the adjacent baseline image
+        if: github.event_name != 'pull_request'
         run: docker pull -- "$BASELINE_IMAGE"
 
       - name: Qualify the adjacent image rolling boundary
-        if: github.event_name == 'workflow_dispatch' && inputs.baseline_image != ''
+        if: github.event_name != 'pull_request'
         shell: pwsh
-        env:
-          BASELINE_IMAGE: ${{ inputs.baseline_image }}
-          BASELINE_VERSION: ${{ inputs.baseline_version }}
         run: >-
           ./scripts/qualify-adjacent-images.ps1
           -BaselineImage $env:BASELINE_IMAGE
@@ -285,9 +283,31 @@ jobs:
       ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
       (github.event_name != 'pull_request' && startsWith(github.ref, 'refs/tags/v')))
     needs: verify
+    permissions:
+      actions: read
+      contents: read
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
+      - name: Require successful CI for this exact ref and commit
+        timeout-minutes: 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          while true; do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=push&head_sha=$GITHUB_SHA" |
+              jq -er --arg ref "$GITHUB_REF_NAME" --arg sha "$GITHUB_SHA" '
+                [.workflow_runs[] | select(.head_branch == $ref and .head_sha == $sha and .event == "push")]
+                | max_by(.id)
+                | if .status == "completed" then (.conclusion // "unknown") else "pending" end')
+            case "$state" in
+              success) echo "CI passed for $GITHUB_REF at $GITHUB_SHA"; break ;;
+              pending) sleep 15 ;;
+              *) echo "::error::CI for $GITHUB_REF at $GITHUB_SHA ended with $state"; exit 1 ;;
+            esac
+          done
+
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
