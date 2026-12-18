@@ -89,7 +89,13 @@ final class DeploymentArtifactsSuite extends FunSuite:
     assertEquals(occurrences(deployment, "allowPrivilegeEscalation: false"), 3)
     assertEquals(occurrences(deployment, "automountServiceAccountToken: false"), 3)
     assertEquals(occurrences(deployment, "seccompProfile:"), 3)
-    assertEquals(occurrences(deployment, "drop: [ALL]"), 3)
+    val brokers = deployment.split("(?m)^---\\s*$").filter(_.contains("kind: StatefulSet"))
+    assertEquals(brokers.length, 3)
+    brokers.foreach { broker =>
+      val drops = broker.linesIterator.map(_.trim).filter(_.startsWith("drop:")).toList
+      assertEquals(drops.size, 1)
+      assert(drops.head.matches("""drop:\s*\[\s*ALL\s*\]"""), drops.head)
+    }
   }
 
   test("container publication reuses an attested image and requires a blocking security gate") {
