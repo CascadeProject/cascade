@@ -36,6 +36,55 @@ I use `-AllowDirtyTree` only when testing uncommitted changes. I don't treat thi
 
 For an isolated resource check I use the same command with `-MinCycleMillis 4000 -ChurnIntervalSeconds 900`. This moves the controller handoff to the end of the workload. It checks restart and replay of existing records but **does not** exercise new transactions after the handoff. A pass in this mode cannot clear a failure in the earlier churn profile.
 
+## Coordinator restart memory
+
+I check replay separately from the workload so that a shorter run or fewer records can't mask a memory regression:
+
+```powershell
+.\sbt.bat "testOnly cascade.coordinator.CoordinatorReplaySuite"
+```
+
+The suite starts a fresh JVM with `-Xms16m -Xmx48m -XX:ActiveProcessorCount=2`. It generates 160 finalized updates to
+one shard (14 offsets with 24 KiB of metadata each), closes the journal and reopens the store. It checks all final
+offsets and metadata, the shard and image versions, and the absence of pending transactions. I allow about 53 MiB of
+temporary disk for this test. The suite removes the journal after the child exits, including on failure.
+
+Startup indexes frame positions and participant votes instead of keeping every decoded proposal. It installs checkpoints
+before resolving transactions, rereads proposals with CRC32C and transaction-ID checks, and compares duplicate proposals
+and certificates. It updates the affected shards and assembles the complete coordinator image at the end. This trades
+extra reads for less heap use. Memory still depends on the number of indexed transactions, the largest individual
+frames, the live image and unresolved decisions. This is not a constant-memory guarantee. The on-disk format is
+unchanged.
+
+### Local diagnostic, 2026-12-16
+
+I compared `dd688884` with the replay changes on Windows, Temurin 21.0.11+10, Scala 3.3.8. The 48 MiB probe above failed
+with `OutOfMemoryError` in the original journal recovery and passed after the change. A first baseline soak was stopped
+by the host RAM guard after 1,072 verified records. It did not complete restart and is not a passing run.
+
+I ran the 900-second workload above directly with `cascade.qualification.SoakTest`, two tenants, one abort per seven
+cycles, `-Xms64m -Xmx1024m -XX:ActiveProcessorCount=4`, a 512 MiB data limit and a 10 GiB free-space floor. With the
+change, 3,528 acknowledged records matched both before and after full restart. There were 126 aborted records, seven
+rebalances, three controller failovers, three broker restarts, one TLS rotation, two audited tenants and 22,813 quota
+reservations. Mismatches, authentication failures and quota rejections were zero. Sampled peaks: 206.7 MiB heap, 714 MiB
+process working set and 413.1 MiB test data. These are different measurements, not additive.
+
+For an equal-input comparison I opened the same five closed broker-1 shard logs (126,269,808 bytes) in fresh JVMs, twice
+per implementation in new/old/old/new order. I used `-Xms32m -Xmx1024m -XX:ActiveProcessorCount=4`, timed construction
+of `CoordinatorShardStore(directory, CoordinatorMetadata.Empty, 67108864L)`, sampled heap with `MemoryMXBean` every 5 ms
+and took the opening thread's allocated-byte delta. I use **only disposable test data** for this: opening a journal can
+truncate a torn tail.
+
+| Replay                  | Sampled peak heap (MiB) | Allocated cumulatively (MiB) | Open time (ms) |
+|-------------------------|------------------------:|-----------------------------:|---------------:|
+| Original                |         922.62 / 923.24 |        13,952.55 / 13,953.59 |  6,306 / 5,984 |
+| Indexed and incremental |         131.12 / 134.15 |          5,188.78 / 5,184.07 |  3,203 / 2,959 |
+
+All four opens returned image version 5,728, term 7, CRC32C 3258181991 over group then delivery bytes, shard-version
+vector hash -238674044 and zero pending decisions. File SHA-256 digests were unchanged. I removed the local fixtures and
+profiles after measurement. This single-host diagnostic is not a six-hour repeat, a 72-hour release qualification or a
+throughput guarantee.
+
 ## Resource limits
 
 - `-HeapMiB` (default 1536) limits the forked soak JVM's heap, not its native memory, the separate sbt process, or total system RAM. Sustained sampled heap pressure above 90% for 10 seconds fails the run.
