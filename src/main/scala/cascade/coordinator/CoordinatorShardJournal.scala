@@ -22,15 +22,28 @@ final case class CoordinatorShardJournalSnapshot(
 )
 
 /** Forced, checksummed transaction log for one virtual coordinator shard. */
-final class CoordinatorShardJournal(path: Path, val shard: Int) extends AutoCloseable:
+final class CoordinatorShardJournal private(
+                                             path: Path,
+                                             val shard: Int,
+                                             retainEntries: Boolean,
+                                             onReplay: (Long, CoordinatorQuorumRecord) => Unit
+                                           ) extends AutoCloseable:
   require(CoordinatorShard.valid(shard), "invalid coordinator shard ID")
   private val target = path.toAbsolutePath.normalize()
   private var channel =
     Option(target.getParent).foreach(Files.createDirectories(_))
     openChannel(target)
-  private var recovered = Option(ArrayBuffer.empty[CoordinatorQuorumRecord])
+  private var recovered = Option.when(retainEntries)(ArrayBuffer.empty[CoordinatorQuorumRecord])
   private var statistics = CoordinatorShardJournalSnapshot()
-  private var appendPosition = recover()
+  private var appendPosition =
+    try recover(onReplay)
+    catch
+      case error: Throwable =>
+        try channel.close()
+        catch case failure: Throwable => error.addSuppressed(failure)
+        throw error
+
+  def this(path: Path, shard: Int) = this(path, shard, true, (_, _) => ())
 
   def entries: Vector[CoordinatorQuorumRecord] = synchronized(recovered.fold(Vector.empty[CoordinatorQuorumRecord])(_.toVector))
 
@@ -99,42 +112,44 @@ final class CoordinatorShardJournal(path: Path, val shard: Int) extends AutoClos
 
   override def close(): Unit = synchronized(channel.close())
 
-  private def recover(): Long =
+  private def recover(consume: (Long, CoordinatorQuorumRecord) => Unit): Long =
     val size = channel.size()
     var position = 0L
-    while size - position >= 4L do
-      channel.position(position)
-      val header = ByteBuffer.allocate(4)
-      readFully(header) match
-        case false => return truncateTail(position, size)
-        case true => ()
-      val length = header.flip().getInt()
-      if length <= 0 || length > CoordinatorQuorumRecordCodec.MaximumBytes then
-        return truncateTail(position, size)
-      val frameBytes = length.toLong + 8L
-      if size - position < frameBytes then return truncateTail(position, size)
-      val payload = ByteBuffer.allocate(length)
-      if !readFully(payload) then return truncateTail(position, size)
-      val checksumBuffer = ByteBuffer.allocate(4)
-      if !readFully(checksumBuffer) then return truncateTail(position, size)
-      val bytes = payload.array()
-      val checksum = CRC32C()
-      checksum.update(bytes, 0, bytes.length)
-      if checksum.getValue.toInt != checksumBuffer.flip().getInt() then return truncateTail(position, size)
-      val record = CoordinatorQuorumRecordCodec.decode(bytes)
-      record.delta.foreach { delta =>
-        if !delta.updates.exists(_.id == shard) then
-          throw ProtocolException(s"coordinator shard $shard journal contains a foreign prepare")
-      }
-      recovered.foreach(_ += record)
-      position += frameBytes
-    if position != size then truncateTail(position, size) else position
+    while position < size do
+      readFrame(position, size) match
+        case None => return truncateTail(position, size)
+        case Some((record, next)) =>
+          recovered.foreach(_ += record)
+          consume(position, record)
+          position = next
+    position
 
   private def truncateTail(position: Long, size: Long): Long =
     channel.truncate(position)
     channel.force(true)
     statistics = statistics.copy(truncatedBytes = statistics.truncatedBytes + math.max(0L, size - position))
     position
+
+  private def readFrame(position: Long, size: Long): Option[(CoordinatorQuorumRecord, Long)] =
+    if position < 0 || size - position < 8L then return None
+    channel.position(position)
+    val word = ByteBuffer.allocate(4)
+    if !readFully(word) then return None
+    val length = word.flip().getInt()
+    if length <= 0 || length > CoordinatorQuorumRecordCodec.MaximumBytes || size - position < length.toLong + 8L then
+      return None
+    val payload = ByteBuffer.allocate(length)
+    if !readFully(payload) || !readFully(word.clear()) then return None
+    val bytes = payload.array()
+    val checksum = CRC32C()
+    checksum.update(bytes, 0, bytes.length)
+    if checksum.getValue.toInt != word.flip().getInt() then return None
+    val record = CoordinatorQuorumRecordCodec.decode(bytes)
+    if record.delta.exists(!_.updates.exists(_.id == shard)) then
+      throw ProtocolException(s"coordinator shard $shard journal contains a foreign prepare")
+    if record.checkpoint.exists(_.shard != shard) then
+      throw ProtocolException(s"coordinator shard $shard journal contains a foreign checkpoint")
+    Some(record -> (position + length + 8L))
 
   private def writeFully(output: FileChannel, buffer: ByteBuffer): Unit =
     while buffer.hasRemaining do
@@ -180,7 +195,17 @@ final class CoordinatorShardJournal(path: Path, val shard: Int) extends AutoClos
       case _: UnsupportedOperationException => false
       case _: IOException => false
 
+  /** Only the initial scan may repair a torn tail. An indexed reread must fail closed. */
+  private[coordinator] def replayDelta(position: Long, id: CoordinatorTransactionId): CoordinatorDelta = synchronized {
+    readFrame(position, appendPosition).map(_._1).filter(_.transactionId == id).flatMap(_.delta)
+      .getOrElse(throw ProtocolException(s"invalid indexed coordinator delta at $position in shard $shard"))
+  }
+
 object CoordinatorShardJournal:
   def path(directory: Path, shard: Int): Path =
     require(CoordinatorShard.valid(shard), "invalid coordinator shard ID")
     directory.resolve(f"shard-$shard%03d.log")
+
+  private[coordinator] def scan(path: Path, shard: Int)(
+    consume: (Long, CoordinatorQuorumRecord) => Unit
+  ): CoordinatorShardJournal = new CoordinatorShardJournal(path, shard, false, consume)

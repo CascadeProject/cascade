@@ -370,113 +370,94 @@ final class CoordinatorShardStore(
       Files.isRegularFile(path) && path.getFileName.toString.matches("shard-[0-9]{3}\\.log")
     }.toVector.sortBy(_.getFileName.toString)
     finally stream.close()
+    // Keep frame positions, not decoded shard histories. Multi-shard proposals may be
+    // repeated (Prepare + Recover); compare every copy before resolving the transaction.
+    final case class Frame(shard: Int, position: Long)
+    final class Recovered:
+      var frames = List.empty[Frame]
+      val preparedShards = mutable.BitSet.empty
+      val decidedShards = mutable.BitSet.empty
+      val certifiedShards = mutable.BitSet.empty
+      val finalizedShards = mutable.BitSet.empty
+      var aborted = false
+      var certificate = Option.empty[CoordinatorDecisionCertificate]
+
+      def observe(shard: Int, position: Long, record: CoordinatorQuorumRecord): Unit =
+        record.delta.foreach { _ =>
+          frames = Frame(shard, position) :: frames
+          preparedShards += shard
+        }
+        record.certificate.foreach { value =>
+          if certificate.exists(_ != value) then throw IllegalStateException("coordinator decision certificate changed")
+          certificate = Some(value)
+          certifiedShards += shard
+        }
+        record.phase match
+          case CoordinatorQuorumPhase.Decide | CoordinatorQuorumPhase.Recover => decidedShards += shard
+          case CoordinatorQuorumPhase.Finalize => finalizedShards += shard
+          case CoordinatorQuorumPhase.Abort => aborted = true
+          case _ => ()
+
+      def load(id: CoordinatorTransactionId): CoordinatorDelta =
+        def read(frame: Frame) = journals(frame.shard).replayDelta(frame.position, id)
+
+        if frames.isEmpty then throw IllegalStateException("coordinator shard journals contain a marker without a prepare")
+        val delta = read(frames.head)
+        frames.tail.foreach { frame =>
+          if read(frame) != delta then throw IllegalStateException("coordinator transaction payload changed")
+        }
+        delta
+
+    val remaining = mutable.LinkedHashMap.empty[CoordinatorTransactionId, Recovered]
     paths.foreach { path =>
       val name = path.getFileName.toString
       val shard = name.substring(6, 9).toInt
       if !CoordinatorShard.valid(shard) then throw IllegalStateException(s"invalid coordinator shard journal: $name")
-      journals.update(shard, CoordinatorShardJournal(path, shard))
+      val journal = CoordinatorShardJournal.scan(path, shard) { (position, record) =>
+        record.checkpoint match
+          case Some(checkpoint) =>
+            CoordinatorShardState.installCheckpoint(state, checkpoint) match
+              case Right(next) => state = next
+              case Left(message) => throw IllegalStateException(message)
+          case None =>
+            remaining.getOrElseUpdate(record.transactionId, new Recovered).observe(shard, position, record)
+      }
+      journals.update(shard, journal)
     }
 
-    journals.toVector.sortBy(_._1).foreach { case (_, journal) =>
-      journal.entries.flatMap(_.checkpoint).foreach { checkpoint =>
-        CoordinatorShardState.installCheckpoint(state, checkpoint) match
-          case Right(next) => state = next
-          case Left(message) => throw IllegalStateException(message)
-      }
-    }
-
-    final case class Recovered(
-        var delta: Option[CoordinatorDelta] = None,
-        preparedShards: mutable.Set[Int] = mutable.HashSet.empty,
-        decidedShards: mutable.Set[Int] = mutable.HashSet.empty,
-        certifiedShards: mutable.Set[Int] = mutable.HashSet.empty,
-        finalizedShards: mutable.Set[Int] = mutable.HashSet.empty,
-        abortedShards: mutable.Set[Int] = mutable.HashSet.empty,
-        var certificate: Option[CoordinatorDecisionCertificate] = None
-    )
-    val transactions = mutable.LinkedHashMap.empty[CoordinatorTransactionId, Recovered]
-    journals.toVector.sortBy(_._1).foreach { case (shard, journal) =>
-      journal.entries.filterNot(_.phase == CoordinatorQuorumPhase.Checkpoint).foreach { record =>
-        val recovered = transactions.getOrElseUpdate(record.transactionId, Recovered())
-        record.phase match
-          case CoordinatorQuorumPhase.Prepare =>
-            val delta = record.delta.get
-            recovered.delta match
-              case Some(existing) if existing != delta => throw IllegalStateException("coordinator transaction payload changed")
-              case _ => recovered.delta = Some(delta)
-            recovered.preparedShards += shard
-          case CoordinatorQuorumPhase.Decide   => recovered.decidedShards += shard
-          case CoordinatorQuorumPhase.Commit =>
-            val certificate = record.certificate.get
-            recovered.certificate match
-              case Some(existing) if existing != certificate => throw IllegalStateException("coordinator decision certificate changed")
-              case _ => recovered.certificate = Some(certificate)
-            recovered.certifiedShards += shard
-          case CoordinatorQuorumPhase.Recover =>
-            val delta = record.delta.get
-            val certificate = record.certificate.get
-            recovered.delta match
-              case Some(existing) if existing != delta => throw IllegalStateException("coordinator recovery payload changed")
-              case _ => recovered.delta = Some(delta)
-            recovered.certificate match
-              case Some(existing) if existing != certificate => throw IllegalStateException("coordinator decision certificate changed")
-              case _ => recovered.certificate = Some(certificate)
-            recovered.preparedShards += shard
-            recovered.decidedShards += shard
-            recovered.certifiedShards += shard
-          case CoordinatorQuorumPhase.Finalize => recovered.finalizedShards += shard
-          case CoordinatorQuorumPhase.Abort    => recovered.abortedShards += shard
-          case CoordinatorQuorumPhase.Checkpoint => ()
-      }
-    }
-    val remaining = mutable.LinkedHashMap.from(transactions)
+    lazy val replay = new CoordinatorReplay(state)
     var progressed = true
-    while progressed do
+    while remaining.nonEmpty && progressed do
       progressed = false
-      remaining.toVector.foreach { case (transactionId, recovered) =>
-        recovered.delta.foreach { delta =>
-          val shards = delta.updates.map(_.id).toSet
-          if CoordinatorShardState.includes(state, delta) then
-            remaining.remove(transactionId): Unit
-            progressed = true
-          else if recovered.abortedShards.nonEmpty then
-            remaining.remove(transactionId): Unit
-            progressed = true
-          else if shards.subsetOf(recovered.finalizedShards) then
-            if CoordinatorShardState.includes(state, delta) then ()
-            else
-              CoordinatorShardState.merge(state, delta, delta.controllerTerm) match
-                case Right(next) => state = next
-                case Left(_)     => ()
-            if CoordinatorShardState.includes(state, delta) then
-              remaining.remove(transactionId): Unit
-              progressed = true
-          else if shards.subsetOf(recovered.preparedShards) then
+      remaining.keysIterator.toVector.foreach { transactionId =>
+        val recovered = remaining(transactionId)
+        val delta = recovered.load(transactionId)
+
+        def all(parts: mutable.BitSet): Boolean = delta.updates.forall(update => parts(update.id))
+
+        val resolved =
+          if recovered.aborted || replay.includes(delta) then true
+          else if all(recovered.finalizedShards) then
+            replay.tryApply(delta) && replay.includes(delta)
+          else
             pending.update(transactionId, delta)
             observedAt.update(transactionId, System.currentTimeMillis())
-            preparedParts.update(transactionId, mutable.HashSet.from(recovered.preparedShards))
-            decisionParts.update(transactionId, mutable.HashSet.from(recovered.decidedShards))
-            certificateParts.update(transactionId, mutable.HashSet.from(recovered.certifiedShards))
-            finalizedParts.update(transactionId, mutable.HashSet.from(recovered.finalizedShards))
-            if shards.subsetOf(recovered.decidedShards) then votes += transactionId
-            if shards.subsetOf(recovered.certifiedShards) then
-              certificates.update(transactionId, recovered.certificate.getOrElse(
-                throw IllegalStateException("coordinator certificate record is missing its proof")
-              ))
-            remaining.remove(transactionId): Unit
-            progressed = true
-          else if recovered.preparedShards.nonEmpty then
-            pending.update(transactionId, delta)
-            observedAt.update(transactionId, System.currentTimeMillis())
-            preparedParts.update(transactionId, mutable.HashSet.from(recovered.preparedShards))
-            decisionParts.update(transactionId, mutable.HashSet.from(recovered.decidedShards))
-            certificateParts.update(transactionId, mutable.HashSet.from(recovered.certifiedShards))
-            finalizedParts.update(transactionId, mutable.HashSet.from(recovered.finalizedShards))
-            remaining.remove(transactionId): Unit
-            progressed = true
-        }
+            preparedParts.update(transactionId, recovered.preparedShards)
+            decisionParts.update(transactionId, recovered.decidedShards)
+            certificateParts.update(transactionId, recovered.certifiedShards)
+            finalizedParts.update(transactionId, recovered.finalizedShards)
+            if all(recovered.preparedShards) then
+              if all(recovered.decidedShards) then votes += transactionId
+              if all(recovered.certifiedShards) then
+                certificates.update(transactionId, recovered.certificate.getOrElse(
+                  throw IllegalStateException("coordinator certificate record is missing its proof")
+                ))
+            true
+        if resolved then
+          remaining.remove(transactionId): Unit
+          progressed = true
       }
     if remaining.nonEmpty then
       throw IllegalStateException("coordinator shard journals contain unrecoverable committed transactions")
-    journals.valuesIterator.foreach(_.releaseReplay())
+    if paths.nonEmpty then state = replay.result
   }
