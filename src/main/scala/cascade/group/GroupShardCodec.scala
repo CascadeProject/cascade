@@ -26,15 +26,8 @@ object GroupShardCodec:
 
   def merge(shards: Vector[Vector[Byte]], version: Long): Vector[Byte] =
     require(shards.size == CoordinatorShard.Buckets, "invalid group shard count")
-    val images = shards.zipWithIndex.map { case (bytes, id) =>
-      val image = GroupCodec.decode(bytes.toArray)
-      require(image.groups.forall(value => CoordinatorShard.group(value.groupId) == id), "group in wrong shard")
-      require(image.consumerGroups.forall(value => CoordinatorShard.group(value.groupId) == id), "consumer group in wrong shard")
-      require(image.offsets.forall(value => CoordinatorShard.group(value.key.groupId) == id), "offset in wrong shard")
-      require(image.groups.map(_.groupId).distinct.size == image.groups.size, "duplicate group")
-      require(image.consumerGroups.map(_.groupId).distinct.size == image.consumerGroups.size, "duplicate consumer group")
-      require(image.offsets.map(_.key).distinct.size == image.offsets.size, "duplicate offset")
-      image
+    val images = shards.zipWithIndex.map { case (bytes, index) =>
+      decodeShard(index, bytes)
     }
     GroupCodec.encode(GroupImage(
       version,
@@ -42,3 +35,13 @@ object GroupShardCodec:
       images.flatMap(_.offsets).sortBy(value => (value.key.groupId, value.key.topic, value.key.partition)),
       images.flatMap(_.consumerGroups).sortBy(_.groupId)
     )).toVector
+
+  private[cascade] def decodeShard(id: Int, bytes: Vector[Byte]): GroupImage =
+    val image = GroupCodec.decode(bytes.toArray)
+    require(image.groups.forall(value => CoordinatorShard.group(value.groupId) == id), "group in wrong shard")
+    require(image.consumerGroups.forall(value => CoordinatorShard.group(value.groupId) == id), "consumer group in wrong shard")
+    require(image.offsets.forall(value => CoordinatorShard.group(value.key.groupId) == id), "offset in wrong shard")
+    require(image.groups.map(_.groupId).distinct.size == image.groups.size, "duplicate group")
+    require(image.consumerGroups.map(_.groupId).distinct.size == image.consumerGroups.size, "duplicate consumer group")
+    require(image.offsets.map(_.key).distinct.size == image.offsets.size, "duplicate offset")
+    image

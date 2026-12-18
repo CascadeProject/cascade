@@ -1,6 +1,7 @@
 package cascade.security
 
 import cascade.protocol.Errors
+
 import scala.collection.mutable
 
 enum QuotaKind(val id: Byte):
@@ -33,13 +34,13 @@ object QuotaLimit:
       QuotaLimit(resources.fetchBytesPerSecond, resources.fetchBurstBytes, resources.maxThrottleMillis)
 
 final case class ClusterQuotaReservation(
-    kind: QuotaKind,
-    principal: String,
-    bytes: Int,
-    rejectExcess: Boolean,
-    limit: QuotaLimit,
-    controllerTerm: Long
-):
+                                          kind: QuotaKind,
+                                          principal: String,
+                                          bytes: Int,
+                                          rejectExcess: Boolean,
+                                          limit: QuotaLimit,
+                                          controllerTerm: Long
+                                        ):
   require(principal.nonEmpty, "quota principal cannot be empty")
   require(bytes > 0, "quota reservation bytes must be positive")
   require(controllerTerm >= 0L, "quota controller term cannot be negative")
@@ -47,17 +48,17 @@ final case class ClusterQuotaReservation(
 final case class ClusterQuotaResult(errorCode: Short, decision: Option[QuotaDecision], controllerTerm: Long)
 
 final case class DistributedQuotaSnapshot(
-    controllerTerm: Long = -1L,
-    principals: Int = 0,
-    reservations: Long = 0L,
-    allowed: Long = 0L,
-    throttled: Long = 0L,
-    rejected: Long = 0L,
-    configurationMismatches: Long = 0L,
-    epochResets: Long = 0L,
-    forwarded: Long = 0L,
-    failures: Long = 0L
-)
+                                           controllerTerm: Long = -1L,
+                                           principals: Int = 0,
+                                           reservations: Long = 0L,
+                                           allowed: Long = 0L,
+                                           throttled: Long = 0L,
+                                           rejected: Long = 0L,
+                                           configurationMismatches: Long = 0L,
+                                           epochResets: Long = 0L,
+                                           forwarded: Long = 0L,
+                                           failures: Long = 0L
+                                         )
 
 /** One active controller owns every cluster-wide principal bucket for its fenced controller term. */
 final class ClusterQuotaLedger(resources: ResourceLimits, nanoTime: () => Long = () => System.nanoTime()):
@@ -72,16 +73,6 @@ final class ClusterQuotaLedger(resources: ResourceLimits, nanoTime: () => Long =
   private var epochResets = 0L
   private var forwarded = 0L
   private var failures = 0L
-
-  def activateTerm(controllerTerm: Long): Boolean = synchronized {
-    if controllerTerm <= activeTerm then false
-    else
-      buckets.clear()
-      activeTerm = controllerTerm
-      termStartedNanos = nanoTime()
-      epochResets += 1L
-      true
-  }
 
   def reserve(request: ClusterQuotaReservation): ClusterQuotaResult = synchronized {
     if request.controllerTerm < activeTerm then
@@ -116,15 +107,29 @@ final class ClusterQuotaLedger(resources: ResourceLimits, nanoTime: () => Long =
           request.rejectExcess
         )
         decision match
-          case QuotaDecision.Allowed      => allowed += 1L
-          case QuotaDecision.Throttle(_)  => throttled += 1L
-          case QuotaDecision.Rejected(_)  => rejected += 1L
+          case QuotaDecision.Allowed => allowed += 1L
+          case QuotaDecision.Throttle(_) => throttled += 1L
+          case QuotaDecision.Rejected(_) => rejected += 1L
         ClusterQuotaResult(Errors.None, Some(decision), activeTerm)
   }
 
-  def recordForwarded(): Unit = synchronized { forwarded += 1L }
+  def activateTerm(controllerTerm: Long): Boolean = synchronized {
+    if controllerTerm <= activeTerm then false
+    else
+      buckets.clear()
+      activeTerm = controllerTerm
+      termStartedNanos = nanoTime()
+      epochResets += 1L
+      true
+  }
 
-  def recordFailure(): Unit = synchronized { failures += 1L }
+  def recordForwarded(): Unit = synchronized {
+    forwarded += 1L
+  }
+
+  def recordFailure(): Unit = synchronized {
+    failures += 1L
+  }
 
   def snapshot: DistributedQuotaSnapshot = synchronized {
     DistributedQuotaSnapshot(

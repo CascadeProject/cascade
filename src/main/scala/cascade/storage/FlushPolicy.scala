@@ -10,5 +10,5 @@ enum FlushPolicy:
 object FlushPolicy:
   def parse(value: String): FlushPolicy = value.toLowerCase(java.util.Locale.ROOT) match
     case "periodic" => Periodic
-    case "sync"     => Sync
-    case _          => throw IllegalArgumentException(s"unknown flush policy: $value (expected periodic or sync)")
+    case "sync" => Sync
+    case _ => throw IllegalArgumentException(s"unknown flush policy: $value (expected periodic or sync)")

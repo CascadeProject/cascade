@@ -1,15 +1,16 @@
 package cascade.e2e
 
 import cascade.broker.{BrokerConfig, KafkaBroker}
-import cascade.security.{BrokerSecurityConfig, SecurityProtocol, SecurityTestSupport, TlsClientAuth, TlsConfig}
+import cascade.security.*
+import org.apache.kafka.clients.CommonClientConfigs
+import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, NewTopic}
+import org.apache.kafka.common.config.SslConfigs
+
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, StandardCopyOption}
 import java.time.Duration
 import java.util.Properties
 import java.util.concurrent.{ExecutionException, TimeUnit}
-import org.apache.kafka.clients.CommonClientConfigs
-import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, NewTopic}
-import org.apache.kafka.common.config.SslConfigs
 
 final class TlsReloadEndToEndSuite extends munit.FunSuite:
   // The reloader polls continuously. Publish one complete version at a time,
@@ -145,12 +146,25 @@ final class TlsReloadEndToEndSuite extends munit.FunSuite:
       SecurityTestSupport.deleteTree(root)
   }
 
+  private def assertClientRejected(
+                                    bootstrap: String,
+                                    trustStore: java.nio.file.Path,
+                                    keyStore: java.nio.file.Path,
+                                    clientId: String
+                                  ): Unit =
+    val client = Admin.create(clientProperties(bootstrap, trustStore, clientId, Some(keyStore)))
+    try
+      intercept[ExecutionException] {
+        client.describeCluster().clusterId().get(5, TimeUnit.SECONDS)
+      }: Unit
+    finally client.close(Duration.ofSeconds(1))
+
   private def clientProperties(
-      bootstrap: String,
-      trustStore: java.nio.file.Path,
-      clientId: String,
-      keyStore: Option[java.nio.file.Path] = None
-  ): Properties =
+                                bootstrap: String,
+                                trustStore: java.nio.file.Path,
+                                clientId: String,
+                                keyStore: Option[java.nio.file.Path] = None
+                              ): Properties =
     val properties = Properties()
     properties.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap)
     properties.put(AdminClientConfig.CLIENT_ID_CONFIG, clientId)
@@ -166,19 +180,6 @@ final class TlsReloadEndToEndSuite extends munit.FunSuite:
       properties.put(SslConfigs.SSL_KEYSTORE_TYPE_CONFIG, "PKCS12")
     }
     properties
-
-  private def assertClientRejected(
-      bootstrap: String,
-      trustStore: java.nio.file.Path,
-      keyStore: java.nio.file.Path,
-      clientId: String
-  ): Unit =
-    val client = Admin.create(clientProperties(bootstrap, trustStore, clientId, Some(keyStore)))
-    try
-      intercept[ExecutionException] {
-        client.describeCluster().clusterId().get(5, TimeUnit.SECONDS)
-      }: Unit
-    finally client.close(Duration.ofSeconds(1))
 
   private def eventually(timeout: Duration)(condition: => Boolean): Unit =
     val deadline = System.nanoTime() + timeout.toNanos

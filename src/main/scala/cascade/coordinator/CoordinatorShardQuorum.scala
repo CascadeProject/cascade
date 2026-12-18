@@ -2,9 +2,10 @@ package cascade.coordinator
 
 import cascade.cluster.{ClusterNode, CoordinatorMetadata, QuorumMembership}
 import cascade.protocol.Errors
-import java.util.concurrent.{Executors, ScheduledExecutorService, Semaphore, TimeUnit}
+
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantLock
+import java.util.concurrent.{Executors, ScheduledExecutorService, Semaphore, TimeUnit}
 import scala.util.control.NonFatal
 
 private enum CoordinatorResolutionResult:
@@ -15,16 +16,16 @@ private enum CoordinatorResolutionResult:
  * Sorted shard locks serialize overlapping transactions while allowing disjoint shard sets to make progress independently.
  */
 final class CoordinatorShardQuorum(
-    localNodeId: Int,
-    store: CoordinatorShardStore,
-    config: CoordinatorQuorumConfig,
-    membership: () => QuorumMembership,
-    controllerTerm: () => Long,
-    replicate: (Vector[ClusterNode], CoordinatorQuorumRecord) => Map[Int, Short],
-    install: CoordinatorMetadata => Unit,
-    query: (Vector[ClusterNode], CoordinatorTransactionId) => Map[Int, CoordinatorDecisionQueryResult] = (_, _) => Map.empty,
-    queryState: Vector[ClusterNode] => Map[Int, CoordinatorMetadata] = _ => Map.empty
-) extends AutoCloseable:
+                                    localNodeId: Int,
+                                    store: CoordinatorShardStore,
+                                    config: CoordinatorQuorumConfig,
+                                    membership: () => QuorumMembership,
+                                    controllerTerm: () => Long,
+                                    replicate: (Vector[ClusterNode], CoordinatorQuorumRecord) => Map[Int, Short],
+                                    install: CoordinatorMetadata => Unit,
+                                    query: (Vector[ClusterNode], CoordinatorTransactionId) => Map[Int, CoordinatorDecisionQueryResult] = (_, _) => Map.empty,
+                                    queryState: Vector[ClusterNode] => Map[Int, CoordinatorMetadata] = _ => Map.empty
+                                  ) extends AutoCloseable:
   private val closed = AtomicBoolean(false)
   private val admission = Semaphore(config.maxInflightTransactions, true)
   private val shardLocks = Vector.fill(CoordinatorShard.Count)(ReentrantLock(true))
@@ -59,7 +60,7 @@ final class CoordinatorShardQuorum(
   ): Unit
 
   def commit(delta: CoordinatorDelta): Boolean =
-    if closed.get() || !acquireAdmission() then
+    if closed.get() || !store.isHealthy || !acquireAdmission() then
       metricsLock.synchronized(rejected += 1L)
       false
     else
@@ -84,7 +85,7 @@ final class CoordinatorShardQuorum(
         val prepared = runPhase(quorum.voters.map(_.node), prepare, term)
         if !quorum.hasQuorum(prepared) then
           abort(quorum, prepared, transactionId, term)
-          reconcileBaseline(quorum)
+          reconcileBaseline(quorum, term)
           return complete(success = false)
 
         val decision = CoordinatorQuorumRecord.marker(transactionId, CoordinatorQuorumPhase.Decide)
@@ -129,11 +130,34 @@ final class CoordinatorShardQuorum(
         admission.release()
 
   def receive(record: CoordinatorQuorumRecord, expectedTerm: Long): Short =
-    if closed.get() || expectedTerm != controllerTerm() then Errors.CoordinatorLoadInProgress
+    if closed.get() || !store.isHealthy || expectedTerm != controllerTerm() then Errors.CoordinatorLoadInProgress
     else
       val (code, metadata) = applyLocal(record, expectedTerm)
       metadata.foreach(install)
       code
+
+  private def applyLocal(
+                          record: CoordinatorQuorumRecord,
+                          term: Long
+                        ): (Short, Option[CoordinatorMetadata]) =
+    if !store.isHealthy then return Errors.CoordinatorNotAvailable -> None
+    try
+      record.phase match
+        case CoordinatorQuorumPhase.Prepare => store.prepare(record.transactionId, record.delta.get, term) -> None
+        case CoordinatorQuorumPhase.Decide => store.decide(record.transactionId) -> None
+        case CoordinatorQuorumPhase.Commit =>
+          store.commitDecision(record.transactionId, record.certificate.get) -> None
+        case CoordinatorQuorumPhase.Recover =>
+          store.recoverCertified(record.transactionId, record.delta.get, record.certificate.get) -> None
+        case CoordinatorQuorumPhase.Checkpoint => Errors.InvalidRequest -> None
+        case CoordinatorQuorumPhase.Finalize =>
+          store.finalizeTransaction(record.transactionId) match
+            case Right(metadata) => Errors.None -> Some(metadata)
+            case Left(error) => error -> None
+        case CoordinatorQuorumPhase.Abort =>
+          store.abort(record.transactionId)
+          Errors.None -> None
+    catch case NonFatal(_) => Errors.CoordinatorNotAvailable -> None
 
   def snapshot: CoordinatorQuorumSnapshot = metricsLock.synchronized {
     CoordinatorQuorumSnapshot(
@@ -163,29 +187,6 @@ final class CoordinatorShardQuorum(
 
   def installBaseline(metadata: CoordinatorMetadata): Unit = store.installBaseline(metadata)
 
-  private[cascade] def decisionStates(
-      transactionId: CoordinatorTransactionId,
-      quorum: QuorumMembership
-  ): Map[Int, CoordinatorDecisionQueryResult] =
-    val local = Option.when(quorum.contains(localNodeId))(localNodeId -> store.transactionStatus(transactionId)).toMap
-    local ++ query(quorum.voters.map(_.node).filterNot(_.id == localNodeId), transactionId)
-
-  /** Resolves durable in-doubt transactions after their original owner stopped making progress. */
-  private[cascade] def resolvePending(nowMillis: Long = System.currentTimeMillis()): Int =
-    if closed.get() then 0
-    else
-      val candidates = store.recoveryCandidates.filter(candidate =>
-        nowMillis - candidate.observedAtMillis >= config.resolutionDelayMillis
-      )
-      val results = candidates.map(resolve)
-      metricsLock.synchronized {
-        resolverRuns += 1L
-        recoveredTransactions += results.count(_ == CoordinatorResolutionResult.Recovered).toLong
-        recoveryAborts += results.count(_ == CoordinatorResolutionResult.Aborted).toLong
-        unresolvedTransactions += results.count(_ == CoordinatorResolutionResult.Pending).toLong
-      }
-      results.count(_ != CoordinatorResolutionResult.Pending)
-
   override def close(): Unit =
     if closed.compareAndSet(false, true) then
       resolver.close()
@@ -198,17 +199,90 @@ final class CoordinatorShardQuorum(
         Thread.currentThread().interrupt()
         false
 
-  /** A higher voter shard is already durable. Install its monotonic join and let the client retry on that base. */
-  private def reconcileBaseline(quorum: QuorumMembership): Unit =
-    val peers = queryState(quorum.voters.map(_.node).filterNot(_.id == localNodeId)).values
-    val merged = peers.foldLeft[Either[String, CoordinatorMetadata]](Right(store.metadata)) { (result, peer) =>
-      result.flatMap(current => CoordinatorShardState.mergeMonotonic(current, peer))
+  /** Join finalized images only. The store rechecks progress and pending writes under its lock after the RPCs. */
+  private def reconcileBaseline(quorum: QuorumMembership, term: Long): Unit =
+    if !quorum.contains(localNodeId) || closed.get() then return
+    val targets = quorum.voters.map(_.node).filterNot(_.id == localNodeId)
+    val allowed = targets.map(_.id).toSet
+    val replies = queryState(targets).filter((id, _) => allowed(id))
+    if !quorum.hasQuorum(replies.keySet + localNodeId) || replies.valuesIterator.exists(_.ownerTerm > term) then return
+    // A successful version-only probe counts as a response, not as an image.
+    val images = replies.valuesIterator.filterNot(_ == CoordinatorMetadata.Empty).toVector
+    val current = store.metadata
+    if !images.exists(peer => (0 until CoordinatorShard.Count).exists(id => peer.shardVersion(id) > current.shardVersion(id))) then return
+    val merged = images.foldLeft[Either[String, CoordinatorMetadata]](Right(current)) { (result, peer) =>
+      result.flatMap(CoordinatorShardState.mergeMonotonic(_, peer))
     }
-    merged.foreach { metadata =>
-      if metadata != store.metadata then
-        store.installBaseline(metadata)
-        install(metadata)
+    if !closed.get() && controllerTerm() == term && membership() == quorum then
+      merged.toOption.flatMap(store.repairBaseline).foreach(install)
+
+  private def abort(
+                     quorum: QuorumMembership,
+                     participants: Set[Int],
+                     transactionId: CoordinatorTransactionId,
+                     term: Long
+                   ): Unit =
+    if participants.nonEmpty then
+      val marker = CoordinatorQuorumRecord.marker(transactionId, CoordinatorQuorumPhase.Abort)
+      runPhase(quorum.voters.map(_.node).filter(node => participants(node.id)), marker, term): Unit
+
+  private def runPhase(nodes: Vector[ClusterNode], record: CoordinatorQuorumRecord, term: Long): Set[Int] =
+    val started = System.nanoTime()
+    val local = nodes.find(_.id == localNodeId).flatMap { _ =>
+      val (code, metadata) = applyLocal(record, term)
+      metadata.foreach(install)
+      Option.when(code == Errors.None)(localNodeId)
+    }.toSet
+    val remoteNodes = nodes.filterNot(_.id == localNodeId)
+    val remote = replicate(remoteNodes, record).collect { case (nodeId, Errors.None) => nodeId }.toSet
+    val bytes = CoordinatorQuorumRecordCodec.encode(record).length.toLong
+    metricsLock.synchronized {
+      record.phase match
+        case CoordinatorQuorumPhase.Prepare => prepareMessages += nodes.size.toLong
+        case CoordinatorQuorumPhase.Decide => decisionMessages += nodes.size.toLong
+        case CoordinatorQuorumPhase.Finalize => finalizeMessages += nodes.size.toLong
+        case CoordinatorQuorumPhase.Abort => abortMessages += nodes.size.toLong
+        case CoordinatorQuorumPhase.Commit => certificateMessages += nodes.size.toLong
+        case CoordinatorQuorumPhase.Recover => recoveryMessages += nodes.size.toLong
+        case CoordinatorQuorumPhase.Checkpoint => ()
+      recordBytes += bytes * nodes.size.toLong
+      phaseNanos += math.max(0L, System.nanoTime() - started)
     }
+    local ++ remote
+
+  private def complete(success: Boolean): Boolean =
+    metricsLock.synchronized {
+      if success then committed += 1L else failed += 1L
+    }
+    success
+
+  private[cascade] def decisionStates(
+                                       transactionId: CoordinatorTransactionId,
+                                       quorum: QuorumMembership
+                                     ): Map[Int, CoordinatorDecisionQueryResult] =
+    val local = Option.when(quorum.contains(localNodeId))(localNodeId -> store.transactionStatus(transactionId)).toMap
+    local ++ query(quorum.voters.map(_.node).filterNot(_.id == localNodeId), transactionId)
+
+  /** Resolves durable in-doubt transactions after their original owner stopped making progress. */
+  private[cascade] def resolvePending(nowMillis: Long = System.currentTimeMillis()): Int =
+    if closed.get() || !store.isHealthy then 0
+    else
+      val candidates = store.recoveryCandidates.filter(candidate =>
+        nowMillis - candidate.observedAtMillis >= config.resolutionDelayMillis
+      )
+      val results = candidates.map(resolve)
+      // A voter that missed Prepare has no pending record. It must be able to
+      // catch up even when the application only reads after the last commit.
+      if !closed.get() && admission.tryAcquire() then
+        try reconcileBaseline(membership(), controllerTerm())
+        finally admission.release()
+      metricsLock.synchronized {
+        resolverRuns += 1L
+        recoveredTransactions += results.count(_ == CoordinatorResolutionResult.Recovered).toLong
+        recoveryAborts += results.count(_ == CoordinatorResolutionResult.Aborted).toLong
+        unresolvedTransactions += results.count(_ == CoordinatorResolutionResult.Pending).toLong
+      }
+      results.count(_ != CoordinatorResolutionResult.Pending)
 
   private def resolve(candidate: CoordinatorRecoveryCandidate): CoordinatorResolutionResult =
     if !admission.tryAcquire() then CoordinatorResolutionResult.Pending
@@ -233,7 +307,7 @@ final class CoordinatorShardQuorum(
               case None if quorum.hasQuorum(states.keySet) =>
                 val participants = states.collect {
                   case (nodeId, result) if result.status == CoordinatorTransactionStatus.Prepared ||
-                      result.status == CoordinatorTransactionStatus.Voted => nodeId
+                    result.status == CoordinatorTransactionStatus.Voted => nodeId
                 }.toSet
                 abort(quorum, participants, candidate.transactionId, term)
                 CoordinatorResolutionResult.Aborted
@@ -248,11 +322,11 @@ final class CoordinatorShardQuorum(
         admission.release()
 
   private def finishCertified(
-      candidate: CoordinatorRecoveryCandidate,
-      certificate: CoordinatorDecisionCertificate,
-      quorum: QuorumMembership,
-      term: Long
-  ): Boolean =
+                               candidate: CoordinatorRecoveryCandidate,
+                               certificate: CoordinatorDecisionCertificate,
+                               quorum: QuorumMembership,
+                               term: Long
+                             ): Boolean =
     val recovered = runPhase(
       quorum.voters.map(_.node),
       CoordinatorQuorumRecord.recover(candidate.transactionId, candidate.delta, certificate),
@@ -270,65 +344,3 @@ final class CoordinatorShardQuorum(
         val local = runPhase(quorum.voters.map(_.node).filter(_.id == localNodeId), finalizeRecord, term)
         quorum.hasQuorum(remote ++ local) && local(localNodeId)
       else false
-
-  private def runPhase(nodes: Vector[ClusterNode], record: CoordinatorQuorumRecord, term: Long): Set[Int] =
-    val started = System.nanoTime()
-    val local = nodes.find(_.id == localNodeId).flatMap { _ =>
-      val (code, metadata) = applyLocal(record, term)
-      metadata.foreach(install)
-      Option.when(code == Errors.None)(localNodeId)
-    }.toSet
-    val remoteNodes = nodes.filterNot(_.id == localNodeId)
-    val remote = replicate(remoteNodes, record).collect { case (nodeId, Errors.None) => nodeId }.toSet
-    val bytes = CoordinatorQuorumRecordCodec.encode(record).length.toLong
-    metricsLock.synchronized {
-      record.phase match
-        case CoordinatorQuorumPhase.Prepare  => prepareMessages += nodes.size.toLong
-        case CoordinatorQuorumPhase.Decide   => decisionMessages += nodes.size.toLong
-        case CoordinatorQuorumPhase.Finalize => finalizeMessages += nodes.size.toLong
-        case CoordinatorQuorumPhase.Abort    => abortMessages += nodes.size.toLong
-        case CoordinatorQuorumPhase.Commit   => certificateMessages += nodes.size.toLong
-        case CoordinatorQuorumPhase.Recover  => recoveryMessages += nodes.size.toLong
-        case CoordinatorQuorumPhase.Checkpoint => ()
-      recordBytes += bytes * nodes.size.toLong
-      phaseNanos += math.max(0L, System.nanoTime() - started)
-    }
-    local ++ remote
-
-  private def applyLocal(
-      record: CoordinatorQuorumRecord,
-      term: Long
-  ): (Short, Option[CoordinatorMetadata]) =
-    try
-      record.phase match
-        case CoordinatorQuorumPhase.Prepare => store.prepare(record.transactionId, record.delta.get, term) -> None
-        case CoordinatorQuorumPhase.Decide  => store.decide(record.transactionId) -> None
-        case CoordinatorQuorumPhase.Commit =>
-          store.commitDecision(record.transactionId, record.certificate.get) -> None
-        case CoordinatorQuorumPhase.Recover =>
-          store.recoverCertified(record.transactionId, record.delta.get, record.certificate.get) -> None
-        case CoordinatorQuorumPhase.Checkpoint => Errors.InvalidRequest -> None
-        case CoordinatorQuorumPhase.Finalize =>
-          store.finalizeTransaction(record.transactionId) match
-            case Right(metadata) => Errors.None -> Some(metadata)
-            case Left(error)     => error -> None
-        case CoordinatorQuorumPhase.Abort =>
-          store.abort(record.transactionId)
-          Errors.None -> None
-    catch case NonFatal(_) => Errors.CoordinatorNotAvailable -> None
-
-  private def abort(
-      quorum: QuorumMembership,
-      participants: Set[Int],
-      transactionId: CoordinatorTransactionId,
-      term: Long
-  ): Unit =
-    if participants.nonEmpty then
-      val marker = CoordinatorQuorumRecord.marker(transactionId, CoordinatorQuorumPhase.Abort)
-      runPhase(quorum.voters.map(_.node).filter(node => participants(node.id)), marker, term): Unit
-
-  private def complete(success: Boolean): Boolean =
-    metricsLock.synchronized {
-      if success then committed += 1L else failed += 1L
-    }
-    success

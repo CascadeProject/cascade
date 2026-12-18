@@ -3,14 +3,15 @@ package cascade.cluster
 import cascade.coordinator.{CoordinatorKey, CoordinatorProbe, CoordinatorPublicationConfig, CoordinatorShard}
 import cascade.fault.FaultCluster
 import cascade.group.OffsetBatchConfig
-import java.util.Properties
-import java.util.concurrent.{CountDownLatch, Executors, TimeUnit}
+import munit.FunSuite
 import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, NewTopic}
 import org.apache.kafka.clients.consumer.{KafkaConsumer, OffsetAndMetadata}
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.serialization.ByteArrayDeserializer
+
+import java.util.Properties
+import java.util.concurrent.{CountDownLatch, Executors, TimeUnit}
 import scala.jdk.CollectionConverters.*
-import munit.FunSuite
 
 final class CoordinatorPublicationQuorumSuite extends FunSuite:
   override val munitTimeout = scala.concurrent.duration.Duration(90L, "seconds")

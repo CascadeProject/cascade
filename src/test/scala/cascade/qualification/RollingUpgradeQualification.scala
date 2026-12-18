@@ -2,35 +2,35 @@ package cascade.qualification
 
 import cascade.cluster.{MetadataStore, PeerCapabilities}
 import cascade.fault.BrokerProcess
-import java.net.{ServerSocket, URI}
-import java.net.http.{HttpClient, HttpRequest, HttpResponse}
-import java.nio.charset.StandardCharsets
-import java.nio.file.StandardCopyOption.{ATOMIC_MOVE, REPLACE_EXISTING}
-import java.nio.file.{Files, Path, Paths}
-import java.security.MessageDigest
-import java.time.Duration
-import java.time.Instant
-import java.util.Properties
-import java.util.concurrent.TimeUnit
 import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, NewTopic}
 import org.apache.kafka.clients.consumer.{ConsumerConfig, KafkaConsumer, OffsetAndMetadata}
 import org.apache.kafka.clients.producer.{KafkaProducer, ProducerConfig, ProducerRecord}
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer}
+
+import java.net.http.{HttpClient, HttpRequest, HttpResponse}
+import java.net.{ServerSocket, URI}
+import java.nio.charset.StandardCharsets
+import java.nio.file.StandardCopyOption.{ATOMIC_MOVE, REPLACE_EXISTING}
+import java.nio.file.{Files, Path, Paths}
+import java.security.MessageDigest
+import java.time.{Duration, Instant}
+import java.util.Properties
+import java.util.concurrent.TimeUnit
 import scala.collection.mutable.ArrayBuffer
 import scala.jdk.CollectionConverters.*
 
 final case class RollingUpgradeConfig(
-    oldRuntime: Path,
-    currentRuntime: Path,
-    oldVersion: String,
-    currentVersion: String,
-    oldRevision: String,
-    currentRevision: String,
-    reportPath: Path,
-    keepData: Boolean = false,
-    oldFeatures: Map[String, Short] = Map.empty
-)
+                                       oldRuntime: Path,
+                                       currentRuntime: Path,
+                                       oldVersion: String,
+                                       currentVersion: String,
+                                       oldRevision: String,
+                                       currentRevision: String,
+                                       reportPath: Path,
+                                       keepData: Boolean = false,
+                                       oldFeatures: Map[String, Short] = Map.empty
+                                     )
 
 object RollingUpgradeConfig:
   def parse(arguments: Array[String]): RollingUpgradeConfig =
@@ -45,7 +45,9 @@ object RollingUpgradeConfig:
     val (options, keepData) = loop(arguments.toList, Map.empty, false)
     val allowed = Set("old-runtime", "current-runtime", "old-version", "current-version", "old-revision", "current-revision", "report", "old-features")
     require(options.keySet.subsetOf(allowed), "unknown rolling-upgrade option")
+
     def required(name: String): String = options.getOrElse(name, throw IllegalArgumentException(s"missing --$name"))
+
     RollingUpgradeConfig(
       Paths.get(required("old-runtime")).toAbsolutePath.normalize(),
       Paths.get(required("current-runtime")).toAbsolutePath.normalize(),
@@ -72,22 +74,22 @@ object RollingUpgradeConfig:
       entries.toMap
 
 final case class RollingUpgradeReport(
-    status: String,
-    startedAt: Instant,
-    elapsedSeconds: Double,
-    oldVersion: String,
-    oldRevision: String,
-    oldArtifactSha256: String,
-    currentVersion: String,
-    currentRevision: String,
-    currentArtifactSha256: String,
-    records: Int,
-    rollbackSucceeded: Boolean,
-    featuresActivated: Boolean,
-    downgradeRejected: Boolean,
-    phases: Vector[String],
-    error: Option[String] = None
-):
+                                       status: String,
+                                       startedAt: Instant,
+                                       elapsedSeconds: Double,
+                                       oldVersion: String,
+                                       oldRevision: String,
+                                       oldArtifactSha256: String,
+                                       currentVersion: String,
+                                       currentRevision: String,
+                                       currentArtifactSha256: String,
+                                       records: Int,
+                                       rollbackSucceeded: Boolean,
+                                       featuresActivated: Boolean,
+                                       downgradeRejected: Boolean,
+                                       phases: Vector[String],
+                                       error: Option[String] = None
+                                     ):
   def json: String =
     val phaseJson = phases.map(value => s"\"${escape(value)}\"").mkString("[", ",", "]")
     val errorJson = error.map(value => s"\"${escape(value)}\"").getOrElse("null")
@@ -95,7 +97,7 @@ final case class RollingUpgradeReport(
 
   private def escape(value: String): String =
     value.flatMap {
-      case '"'  => "\\\""
+      case '"' => "\\\""
       case '\\' => "\\\\"
       case '\n' => "\\n"
       case '\r' => "\\r"
@@ -170,13 +172,13 @@ object RollingUpgradeQualification:
         throw error
 
   private def run(
-      config: RollingUpgradeConfig,
-      phases: ArrayBuffer[String],
-      recordProgress: Int => Unit,
-      markRollback: () => Unit,
-      markActivated: () => Unit,
-      markDowngradeRejected: () => Unit
-  ): Int =
+                   config: RollingUpgradeConfig,
+                   phases: ArrayBuffer[String],
+                   recordProgress: Int => Unit,
+                   markRollback: () => Unit,
+                   markActivated: () => Unit,
+                   markDowngradeRejected: () => Unit
+                 ): Int =
     val root = Files.createTempDirectory("cascade-rolling-upgrade")
     val nodes = freePorts(6)
     val brokerPorts = nodes.take(3)
@@ -360,6 +362,11 @@ object RollingUpgradeQualification:
     "enable.metrics.push" -> "false"
   )
 
+  private def properties(values: (String, String)*): Properties =
+    val result = Properties()
+    values.foreach { case (name, value) => result.put(name, value): Unit }
+    result
+
   private def consumeExact(bootstrap: String, expected: Vector[String]): Unit =
     val consumer = KafkaConsumer[Array[Byte], Array[Byte]](properties(
       ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG -> bootstrap,
@@ -420,6 +427,17 @@ object RollingUpgradeQualification:
       finally store.close()
     finally deleteTree(probeDirectory)
 
+  private def freePorts(count: Int): Vector[Int] =
+    val sockets = Vector.fill(count)(ServerSocket(0))
+    try sockets.map(_.getLocalPort)
+    finally sockets.foreach(_.close())
+
+  private def deleteTree(root: Path): Unit =
+    if Files.exists(root) then
+      val paths = Files.walk(root)
+      try paths.iterator().asScala.toVector.sortBy(_.getNameCount).reverse.foreach(Files.deleteIfExists)
+      finally paths.close()
+
   private def applicationJar(runtime: Path, version: String): Path =
     val libraryDirectory = runtime.resolve("lib")
     require(Files.isDirectory(libraryDirectory), s"runtime library directory does not exist: $libraryDirectory")
@@ -448,20 +466,4 @@ object RollingUpgradeQualification:
     try Files.move(temporary, path, ATOMIC_MOVE, REPLACE_EXISTING): Unit
     catch case _: java.nio.file.AtomicMoveNotSupportedException => Files.move(temporary, path, REPLACE_EXISTING): Unit
 
-  private def properties(values: (String, String)*): Properties =
-    val result = Properties()
-    values.foreach { case (name, value) => result.put(name, value): Unit }
-    result
-
-  private def freePorts(count: Int): Vector[Int] =
-    val sockets = Vector.fill(count)(ServerSocket(0))
-    try sockets.map(_.getLocalPort)
-    finally sockets.foreach(_.close())
-
   private def elapsedSeconds(startedNanos: Long): Double = (System.nanoTime() - startedNanos) / 1_000_000_000d
-
-  private def deleteTree(root: Path): Unit =
-    if Files.exists(root) then
-      val paths = Files.walk(root)
-      try paths.iterator().asScala.toVector.sortBy(_.getNameCount).reverse.foreach(Files.deleteIfExists)
-      finally paths.close()

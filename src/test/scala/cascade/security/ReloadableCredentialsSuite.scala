@@ -1,8 +1,9 @@
 package cascade.security
 
+import munit.FunSuite
+
 import java.nio.file.Files
 import java.util.Arrays
-import munit.FunSuite
 
 final class ReloadableCredentialsSuite extends FunSuite:
   test("rotates credentials atomically and keeps the last valid snapshot") {

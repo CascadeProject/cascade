@@ -1,12 +1,13 @@
 package cascade.e2e
 
 import cascade.broker.{BrokerConfig, KafkaBroker}
+import org.apache.kafka.clients.admin.*
+import org.apache.kafka.common.config.ConfigResource
+
 import java.nio.file.Files
 import java.time.Duration
 import java.util.Properties
 import java.util.concurrent.TimeUnit
-import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, AlterConfigOp, ConfigEntry, NewTopic}
-import org.apache.kafka.common.config.ConfigResource
 import scala.jdk.CollectionConverters.*
 
 final class AdminOperationsEndToEndSuite extends munit.FunSuite:
@@ -53,9 +54,11 @@ final class AdminOperationsEndToEndSuite extends munit.FunSuite:
 
   test("Apache Kafka Admin changes durable per-topic lifecycle configuration") {
     val directory = Files.createTempDirectory("cascade-admin-lifecycle-e2e")
+
     def createBroker(): KafkaBroker = KafkaBroker(
       BrokerConfig(bindHost = "127.0.0.1", port = 0, advertisedHost = "127.0.0.1", dataDirectory = directory)
     )
+
     val resource = ConfigResource(ConfigResource.Type.TOPIC, "policy-events")
     var broker = createBroker()
     try

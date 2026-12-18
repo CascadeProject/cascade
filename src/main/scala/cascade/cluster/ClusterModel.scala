@@ -1,10 +1,11 @@
 package cascade.cluster
 
-import cascade.storage.TopicLifecyclePolicy
 import cascade.coordinator.CoordinatorShard
+import cascade.storage.TopicLifecyclePolicy
+
 import java.nio.charset.StandardCharsets
-import java.util.UUID
 import java.security.MessageDigest
+import java.util.UUID
 
 final case class ClusterNode(id: Int, host: String, port: Int):
   require(id >= 0, "cluster node ID must be non-negative")
@@ -48,20 +49,23 @@ final case class QuorumMembership(currentVoters: Vector[QuorumVoter], nextVoters
     "joint voter sets must differ"
   )
 
-  def isJoint: Boolean = nextVoters.nonEmpty
-
-  def voters: Vector[QuorumVoter] =
-    (currentVoters ++ nextVoters).groupBy(_.id).valuesIterator.map(_.last).toVector.sortBy(_.id)
-
-  def voterIds: Set[Int] = voters.map(_.id).toSet
-
   def targetVoters: Vector[QuorumVoter] = if isJoint then nextVoters else currentVoters
 
   def contains(nodeId: Int): Boolean = voterIds.contains(nodeId)
 
+  def voterIds: Set[Int] = voters.map(_.id).toSet
+
+  def voters: Vector[QuorumVoter] =
+    (currentVoters ++ nextVoters).groupBy(_.id).valuesIterator.map(_.last).toVector.sortBy(_.id)
+
   def hasQuorum(acknowledgedNodeIds: Set[Int]): Boolean =
     hasMajority(currentVoters, acknowledgedNodeIds) &&
       (!isJoint || hasMajority(nextVoters, acknowledgedNodeIds))
+
+  def isJoint: Boolean = nextVoters.nonEmpty
+
+  private def hasMajority(voters: Vector[QuorumVoter], acknowledgedNodeIds: Set[Int]): Boolean =
+    voters.count(voter => acknowledgedNodeIds.contains(voter.id)) >= voters.size / 2 + 1
 
   def beginTransition(target: Vector[QuorumVoter]): QuorumMembership =
     require(!isJoint, "a voter transition is already in progress")
@@ -71,22 +75,19 @@ final case class QuorumMembership(currentVoters: Vector[QuorumVoter], nextVoters
     require(isJoint, "the voter membership is already stable")
     QuorumMembership(nextVoters.sortBy(_.id))
 
-  private def hasMajority(voters: Vector[QuorumVoter], acknowledgedNodeIds: Set[Int]): Boolean =
-    voters.count(voter => acknowledgedNodeIds.contains(voter.id)) >= voters.size / 2 + 1
-
 object QuorumMembership:
   def bootstrap(nodes: Vector[ClusterNode]): QuorumMembership =
     QuorumMembership(nodes.sortBy(_.id).map(QuorumVoter.bootstrap))
 
 final case class PartitionMetadata(
-    partition: Int,
-    leaderId: Int,
-    leaderEpoch: Int,
-    replicas: Vector[Int],
-    inSyncReplicas: Vector[Int],
-    addingReplicas: Vector[Int] = Vector.empty,
-    removingReplicas: Vector[Int] = Vector.empty
-):
+                                    partition: Int,
+                                    leaderId: Int,
+                                    leaderEpoch: Int,
+                                    replicas: Vector[Int],
+                                    inSyncReplicas: Vector[Int],
+                                    addingReplicas: Vector[Int] = Vector.empty,
+                                    removingReplicas: Vector[Int] = Vector.empty
+                                  ):
   require(addingReplicas.distinct == addingReplicas, "adding replicas must be unique")
   require(removingReplicas.distinct == removingReplicas, "removing replicas must be unique")
   require(addingReplicas.forall(replicas.contains), "adding replicas must be part of the replica set")
@@ -100,35 +101,34 @@ final case class PartitionMetadata(
   def originalReplicas: Vector[Int] = replicas.filterNot(addingReplicas.contains)
 
 final case class TopicMetadata(
-    name: String,
-    partitions: Vector[PartitionMetadata],
-    lifecyclePolicy: Option[TopicLifecyclePolicy] = None
-)
+                                name: String,
+                                partitions: Vector[PartitionMetadata],
+                                lifecyclePolicy: Option[TopicLifecyclePolicy] = None
+                              )
 
 final case class TopicConfigResult(errorCode: Short, message: Option[String])
 
 /** Atomic quorum image with independent conflict versions for each virtual coordinator shard. */
 final case class CoordinatorMetadata(
-    version: Long,
-    ownerTerm: Long,
-    groupState: Vector[Byte],
-    deliveryState: Vector[Byte],
-    shardVersions: Vector[Long] = Vector.empty
-):
+                                      version: Long,
+                                      ownerTerm: Long,
+                                      groupState: Vector[Byte],
+                                      deliveryState: Vector[Byte],
+                                      shardVersions: Vector[Long] = Vector.empty
+                                    ):
   require(version >= 0L, "coordinator version must be non-negative")
   require(ownerTerm >= 0L, "coordinator owner term must be non-negative")
   require(shardVersions.isEmpty || shardVersions.size == CoordinatorShard.Count, "invalid coordinator shard layout")
   require(shardVersions.forall(_ >= 0L), "shard versions must be non-negative")
 
+  /** Immutable image-local cache; copies never share a cache with changed payload bytes. */
+  lazy val shardPayloads: Vector[Vector[Byte]] =
+    cascade.group.GroupShardCodec.split(groupImage) ++ cascade.delivery.DeliveryShardCodec.split(deliveryImage)
   /** Lazily decoded once per immutable image; case-class copies build their own views. */
   private[cascade] lazy val groupImage: cascade.group.GroupImage =
     if groupState.isEmpty then cascade.group.GroupImage.Empty else cascade.group.GroupCodec.decode(groupState.toArray)
   private[cascade] lazy val deliveryImage: cascade.delivery.DeliveryImage =
     if deliveryState.isEmpty then cascade.delivery.DeliveryImage.Empty else cascade.delivery.DeliveryCodec.decode(deliveryState.toArray)
-
-  /** Immutable image-local cache; copies never share a cache with changed payload bytes. */
-  lazy val shardPayloads: Vector[Vector[Byte]] =
-    cascade.group.GroupShardCodec.split(groupImage) ++ cascade.delivery.DeliveryShardCodec.split(deliveryImage)
 
   def shardVersion(id: Int): Long =
     require(CoordinatorShard.valid(id), "invalid coordinator shard ID")
@@ -138,14 +138,14 @@ object CoordinatorMetadata:
   val Empty: CoordinatorMetadata = CoordinatorMetadata(0L, 0L, Vector.empty, Vector.empty)
 
 final case class ClusterMetadata(
-    version: Long,
-    topics: Vector[TopicMetadata],
-    controllerTerm: Long = 0L,
-    membership: Option[QuorumMembership] = None,
-    coordinator: CoordinatorMetadata = CoordinatorMetadata.Empty,
-    featureLevels: Map[String, Short] = Map.empty,
-    unavailableBrokerIds: Set[Int] = Set.empty
-):
+                                  version: Long,
+                                  topics: Vector[TopicMetadata],
+                                  controllerTerm: Long = 0L,
+                                  membership: Option[QuorumMembership] = None,
+                                  coordinator: CoordinatorMetadata = CoordinatorMetadata.Empty,
+                                  featureLevels: Map[String, Short] = Map.empty,
+                                  unavailableBrokerIds: Set[Int] = Set.empty
+                                ):
   require(version >= 0L, "metadata version must be non-negative")
   require(controllerTerm >= 0L, "metadata controller term must be non-negative")
   require(featureLevels.values.forall(_ > 0), "active feature levels must be positive")
@@ -157,14 +157,14 @@ object ClusterMetadata:
   val Empty: ClusterMetadata = ClusterMetadata(0L, Vector.empty)
 
 final case class ClusterSnapshotPosition(
-    controllerId: Int,
-    controllerTerm: Long,
-    metadataVersion: Long,
-    metadataSha256: String,
-    membership: QuorumMembership,
-    unavailableBrokerIds: Set[Int],
-    topics: Vector[TopicMetadata]
-):
+                                          controllerId: Int,
+                                          controllerTerm: Long,
+                                          metadataVersion: Long,
+                                          metadataSha256: String,
+                                          membership: QuorumMembership,
+                                          unavailableBrokerIds: Set[Int],
+                                          topics: Vector[TopicMetadata]
+                                        ):
   require(controllerId >= 0, "snapshot controller ID must be non-negative")
   require(controllerTerm >= 0L, "snapshot controller term must be non-negative")
   require(metadataVersion >= 0L, "snapshot metadata version must be non-negative")
@@ -172,11 +172,11 @@ final case class ClusterSnapshotPosition(
 
 /** The on-wire/storage capabilities advertised by one broker during a rolling upgrade. */
 final case class PeerCapabilities(
-    release: String,
-    minMetadataFormat: Short,
-    maxMetadataFormat: Short,
-    featureLevels: Map[String, Short]
-):
+                                   release: String,
+                                   minMetadataFormat: Short,
+                                   maxMetadataFormat: Short,
+                                   featureLevels: Map[String, Short]
+                                 ):
   require(release.nonEmpty, "peer release must not be empty")
   require(minMetadataFormat > 0, "minimum metadata format must be positive")
   require(maxMetadataFormat >= minMetadataFormat, "maximum metadata format must cover the minimum")
@@ -237,8 +237,9 @@ object ClusterFeature:
     distributedQuotaActivation || transactionV2Activation || replicatedCleanupActivation || clusterSnapshotActivation
 
 final case class NegotiatedCapabilities(metadataFormat: Short, featureLevels: Map[String, Short]):
-  def featureLevel(name: String): Short = featureLevels.getOrElse(name, 0.toShort)
   def supports(name: String, minimumLevel: Short = 1): Boolean = featureLevel(name) >= minimumLevel
+
+  def featureLevel(name: String): Short = featureLevels.getOrElse(name, 0.toShort)
 
 object NegotiatedCapabilities:
   def across(peers: Iterable[PeerCapabilities]): Either[String, NegotiatedCapabilities] =

@@ -1,7 +1,7 @@
 package cascade.coordinator
 
-import cascade.group.*
 import cascade.delivery.*
+import cascade.group.*
 import munit.FunSuite
 
 final class CoordinatorSnapshotCacheSuite extends FunSuite:

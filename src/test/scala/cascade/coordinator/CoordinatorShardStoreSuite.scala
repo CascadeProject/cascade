@@ -1,10 +1,14 @@
 package cascade.coordinator
 
 import cascade.cluster.{ClusterNode, CoordinatorMetadata, QuorumMembership}
-import cascade.group.{CommittedOffset, GroupCodec, GroupImage, GroupOffsetKey, GroupShardCodec, OffsetCommitValue}
+import cascade.delivery.{DeliveryImage, DeliveryShardCodec, ProducerRegistration}
+import cascade.group.*
 import cascade.protocol.{ByteWriter, Errors}
-import java.nio.file.Files
 import munit.FunSuite
+
+import java.nio.file.{Files, Path}
+import scala.jdk.CollectionConverters.*
+import scala.util.Using
 
 final class CoordinatorShardStoreSuite extends FunSuite:
   private val baseline = CoordinatorMetadata.Empty
@@ -136,6 +140,152 @@ final class CoordinatorShardStoreSuite extends FunSuite:
       intercept[IllegalArgumentException](store.installBaseline(baseline.copy(version = 3L, shardVersions = crossing)))
     finally store.close()
   }
+
+  test("repairs a producer and its allocator atomically before replaying subsequent local deltas") {
+    withRepairDirectory { directory =>
+      val producer = ProducerRegistration(10L, 0, Some("repair"), 30000)
+      val shard = CoordinatorShard.transaction("repair")
+      val payloads = DeliveryShardCodec.split(DeliveryImage.Empty.copy(nextProducerId = 11L, producers = Vector(producer)))
+      val updates = Vector(shard, CoordinatorShard.Allocator).map { id =>
+        CoordinatorShardUpdate(id, 0L, payloads(id - CoordinatorShard.Buckets))
+      }
+      val peer = CoordinatorShardState.merge(baseline, CoordinatorDelta(11L, updates), 11L).toOption.get
+      Using.resource(CoordinatorShardStore(directory, baseline)) { store =>
+        assertEquals(store.repairBaseline(peer), Some(peer))
+        assertEquals(store.repairBaseline(peer), None)
+        val txn = CoordinatorTransactionId(100L, 1L)
+        val next = DeliveryShardCodec.split(peer.deliveryImage.copy(producers = Vector(producer.copy(producerEpoch = 1))))
+        val delta = CoordinatorDelta(11L, Vector(CoordinatorShardUpdate(shard, 1L, next(shard - CoordinatorShard.Buckets))))
+        assertEquals(store.prepare(txn, delta, 11L), Errors.None)
+        certify(store, txn)
+        assert(store.finalizeTransaction(txn).isRight)
+      }
+      Using.resource(CoordinatorShardStore(directory, baseline)) { recovered =>
+        assertEquals(recovered.metadata.deliveryImage.producers, Vector(producer.copy(producerEpoch = 1)))
+        assertEquals(recovered.metadata.deliveryImage.nextProducerId, 11L)
+        assertEquals(recovered.metadata.shardVersion(shard), 2L)
+      }
+    }
+  }
+
+  test("repair never replaces pending shards or divergent payloads at an equal version") {
+    withRepairDirectory { directory =>
+      val (_, delta) = groupDelta("pending", 12L, 11L)
+      val (_, conflict) = groupDelta("pending", 13L, 11L)
+      val peer = CoordinatorShardState.merge(baseline, delta, 11L).toOption.get
+      val divergent = CoordinatorShardState.merge(baseline, conflict, 11L).toOption.get
+      val txn = CoordinatorTransactionId(101L, 2L)
+      Using.resource(CoordinatorShardStore(directory, baseline)) { store =>
+        assertEquals(store.prepare(txn, delta, 11L), Errors.None)
+        certify(store, txn)
+        assertEquals(store.repairBaseline(peer), None)
+        assertEquals(store.snapshot.pending, 1)
+        assertEquals(store.metadata, baseline)
+        assertEquals(store.finalizeTransaction(txn), Right(peer))
+        assertEquals(store.repairBaseline(divergent), None)
+        assertEquals(store.metadata, peer)
+        assert(!Files.exists(directory.resolve("repair")))
+      }
+    }
+  }
+
+  test("repairs preserve disjoint local advances even when peer image versions are equal") {
+    withRepairDirectory { directory =>
+      val (_, delta) = groupDelta("local", 12L, 11L)
+      val local = CoordinatorShardState.merge(baseline, delta, 11L).toOption.get
+      val allocator = CoordinatorShardUpdate(CoordinatorShard.Allocator, 0L, ByteWriter().writeLong(8L).result().toVector)
+      val peer = CoordinatorShardState.merge(baseline, CoordinatorDelta(11L, Vector(allocator)), 11L).toOption.get
+      Using.resource(CoordinatorShardStore(directory, baseline, compactionBytes = 1024L)) { store =>
+        assertEquals(store.repairBaseline(local), Some(local))
+        assert(store.repairBaseline(peer).isDefined)
+        assertEquals(store.repairBaseline(local), None)
+      }
+      Using.resource(CoordinatorShardStore(directory, baseline)) { recovered =>
+        assertEquals(recovered.metadata.groupImage.offsets.head.value.offset, 12L)
+        assertEquals(recovered.metadata.deliveryImage.nextProducerId, 8L)
+      }
+    }
+  }
+
+  test("repair rejects a newer allocator shard that would reuse producer IDs") {
+    withRepairDirectory { directory =>
+      def allocated(nextId: Long, version: Long): CoordinatorMetadata =
+        val update = CoordinatorShardUpdate(CoordinatorShard.Allocator, 0L, ByteWriter().writeLong(nextId).result().toVector)
+        val image = CoordinatorShardState.merge(baseline, CoordinatorDelta(11L, Vector(update)), 11L).toOption.get
+        image.copy(version = version, shardVersions = image.shardVersions.updated(CoordinatorShard.Allocator, version))
+
+      val local = allocated(12L, 1L)
+      Using.resource(CoordinatorShardStore(directory, local)) { store =>
+        assertEquals(store.repairBaseline(allocated(3L, 2L)), None)
+        assertEquals(store.metadata, local)
+        assert(store.isHealthy)
+      }
+    }
+  }
+
+  test("a repair journal failure after the write fences the store until restart") {
+    withRepairDirectory { directory =>
+      val (_, delta) = groupDelta("force", 19L, 11L)
+      val initial = CoordinatorShardState.merge(baseline, delta, 11L).toOption.get
+      val advance = CoordinatorShardUpdate(CoordinatorShard.Allocator, 0L, ByteWriter().writeLong(8L).result().toVector)
+      val peer = CoordinatorShardState.merge(initial, CoordinatorDelta(11L, Vector(advance)), 11L).toOption.get
+      val blocked = directory.resolve("repair/repair.log.cleaned")
+      Using.resource(CoordinatorShardStore(directory, baseline, compactionBytes = 1024L)) { store =>
+        assertEquals(store.repairBaseline(initial), Some(initial))
+        Files.createDirectories(blocked)
+        Files.createFile(blocked.resolve("busy"))
+        intercept[java.io.IOException](store.repairBaseline(peer))
+        assertEquals(store.metadata, initial)
+        assert(!store.isHealthy)
+      }
+      Files.delete(blocked.resolve("busy"))
+      Files.delete(blocked)
+      Using.resource(CoordinatorShardStore(directory, baseline)) { reopened =>
+        assert(reopened.isHealthy)
+        assertEquals(reopened.metadata, peer)
+      }
+    }
+  }
+
+  test("a failed repair write leaves the published image unchanged") {
+    withRepairDirectory { directory =>
+      val (_, delta) = groupDelta("io", 12L, 11L)
+      val peer = CoordinatorShardState.merge(baseline, delta, 11L).toOption.get
+      Using.resource(CoordinatorShardStore(directory, baseline)) { store =>
+        Files.createDirectories(directory.resolve("repair").resolve("repair.log"))
+        intercept[java.io.IOException](store.repairBaseline(peer))
+        assertEquals(store.metadata, baseline)
+      }
+    }
+  }
+
+  test("restart joins the repair floor with newer metadata without touching sibling replacement files") {
+    withRepairDirectory { directory =>
+      val (_, delta) = groupDelta("floor", 27L, 11L)
+      val floor = CoordinatorShardState.merge(baseline, delta, 11L).toOption.get
+      val unrelated = Files.createFile(directory.resolve("unrelated.cleaned"))
+      val repairLog = directory.resolve("repair").resolve("repair.log")
+      Using.resource(CoordinatorShardStore(directory, baseline)) { store =>
+        assertEquals(store.repairBaseline(floor), Some(floor))
+        assertEquals(store.snapshot.journalBytes, Files.size(repairLog))
+        assert(store.snapshot.journalBytes > 0L)
+      }
+      val allocator = CoordinatorShardUpdate(CoordinatorShard.Allocator, 0L, ByteWriter().writeLong(17L).result().toVector)
+      val latest = CoordinatorShardState.merge(baseline, CoordinatorDelta(12L, Vector(allocator)), 12L).toOption.get
+      Using.resource(CoordinatorShardStore(directory, latest)) { recovered =>
+        assertEquals(recovered.metadata.groupImage.offsets.head.value.offset, 27L)
+        assertEquals(recovered.metadata.deliveryImage.nextProducerId, 17L)
+        assertEquals(recovered.metadata.ownerTerm, 12L)
+        assertEquals(recovered.snapshot.journalBytes, Files.size(repairLog))
+        assert(Files.exists(unrelated))
+      }
+    }
+  }
+
+  private def withRepairDirectory(body: Path => Unit): Unit =
+    val directory = Files.createTempDirectory("cascade-coordinator-repair")
+    try body(directory)
+    finally Using.resource(Files.walk(directory))(_.iterator().asScala.toVector.reverse).foreach(Files.delete)
 
   test("a checkpoint covering a certified decision releases the shard without advancing it twice") {
     val directory = Files.createTempDirectory("cascade-checkpoint-finalize")

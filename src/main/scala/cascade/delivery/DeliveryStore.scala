@@ -2,10 +2,10 @@ package cascade.delivery
 
 import cascade.protocol.{ByteCursor, ByteWriter, ProtocolException}
 import cascade.storage.AtomicFileLifecycle
+
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
-import java.nio.file.StandardOpenOption
-import java.nio.file.{Files, Path}
+import java.nio.file.{Files, Path, StandardOpenOption}
 import java.util.zip.CRC32C
 
 /** Forced, checksum-protected journal of committed delivery-state images. */
@@ -33,6 +33,48 @@ final class DeliveryStore(path: Path, compactionBytes: Long = Long.MaxValue) ext
       if durable && appendPosition >= compactionBytes then compactCurrent()
   }
 
+  private def writeFully(buffer: ByteBuffer, start: Long): Unit =
+    var position = start
+    while buffer.hasRemaining do
+      val written = channel.write(buffer, position)
+      if written <= 0 then throw ProtocolException("delivery journal made no append progress")
+      position += written
+
+  private def compactCurrent(): Unit =
+    val frame = encodeFrame(current)
+    val temporary = path.resolveSibling(path.getFileName.toString + ".cleaned")
+    Files.deleteIfExists(temporary): Unit
+    val output = FileChannel.open(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
+    try
+      writeFully(output, ByteBuffer.wrap(frame), 0L)
+      output.force(true)
+    finally output.close()
+    channel.force(false)
+    channel.close()
+    AtomicFileLifecycle.replace(temporary, path)
+    channel = openChannel()
+    appendPosition = frame.length
+
+  private def writeFully(target: FileChannel, buffer: ByteBuffer, start: Long): Unit =
+    var position = start
+    while buffer.hasRemaining do
+      val written = target.write(buffer, position)
+      if written <= 0 then throw ProtocolException("delivery compaction made no write progress")
+      position += written
+
+  private def openChannel(): FileChannel =
+    FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE)
+
+  private def encodeFrame(image: DeliveryImage): Array[Byte] =
+    val payload = DeliveryCodec.encode(image)
+    val checksum = CRC32C()
+    checksum.update(payload, 0, payload.length)
+    ByteWriter(payload.length + 8)
+      .writeInt(payload.length)
+      .writeBytes(payload)
+      .writeInt(checksum.getValue.toInt)
+      .result()
+
   def journalSize: Long = synchronized(channel.size())
 
   /** Replaces a tentative local view with the authoritative quorum image. */
@@ -40,6 +82,9 @@ final class DeliveryStore(path: Path, compactionBytes: Long = Long.MaxValue) ext
     ensureOpen()
     current = image
   }
+
+  private def ensureOpen(): Unit =
+    if closed then throw IllegalStateException("delivery store is closed")
 
   override def close(): Unit = synchronized {
     if !closed then
@@ -81,23 +126,6 @@ final class DeliveryStore(path: Path, compactionBytes: Long = Long.MaxValue) ext
     appendPosition = position
     latest
 
-  private def ensureOpen(): Unit =
-    if closed then throw IllegalStateException("delivery store is closed")
-
-  private def writeFully(buffer: ByteBuffer, start: Long): Unit =
-    var position = start
-    while buffer.hasRemaining do
-      val written = channel.write(buffer, position)
-      if written <= 0 then throw ProtocolException("delivery journal made no append progress")
-      position += written
-
-  private def writeFully(target: FileChannel, buffer: ByteBuffer, start: Long): Unit =
-    var position = start
-    while buffer.hasRemaining do
-      val written = target.write(buffer, position)
-      if written <= 0 then throw ProtocolException("delivery compaction made no write progress")
-      position += written
-
   private def readFully(buffer: ByteBuffer, start: Long): Unit =
     var position = start
     while buffer.hasRemaining do
@@ -105,31 +133,3 @@ final class DeliveryStore(path: Path, compactionBytes: Long = Long.MaxValue) ext
       if read < 0 then throw ProtocolException("unexpected end of delivery journal")
       if read == 0 then throw ProtocolException("delivery journal made no read progress")
       position += read
-
-  private def compactCurrent(): Unit =
-    val frame = encodeFrame(current)
-    val temporary = path.resolveSibling(path.getFileName.toString + ".cleaned")
-    Files.deleteIfExists(temporary): Unit
-    val output = FileChannel.open(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
-    try
-      writeFully(output, ByteBuffer.wrap(frame), 0L)
-      output.force(true)
-    finally output.close()
-    channel.force(false)
-    channel.close()
-    AtomicFileLifecycle.replace(temporary, path)
-    channel = openChannel()
-    appendPosition = frame.length
-
-  private def encodeFrame(image: DeliveryImage): Array[Byte] =
-    val payload = DeliveryCodec.encode(image)
-    val checksum = CRC32C()
-    checksum.update(payload, 0, payload.length)
-    ByteWriter(payload.length + 8)
-      .writeInt(payload.length)
-      .writeBytes(payload)
-      .writeInt(checksum.getValue.toInt)
-      .result()
-
-  private def openChannel(): FileChannel =
-    FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE)

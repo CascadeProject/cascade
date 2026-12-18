@@ -1,6 +1,7 @@
 package cascade.coordinator
 
 import cascade.cluster.CoordinatorMetadata
+
 import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
 import scala.util.control.NonFatal

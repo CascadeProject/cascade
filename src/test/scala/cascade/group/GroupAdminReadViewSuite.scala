@@ -2,9 +2,10 @@ package cascade.group
 
 import cascade.coordinator.CoordinatorCheckpoint
 import cascade.protocol.Errors
+import munit.FunSuite
+
 import java.nio.file.Files
 import java.util.concurrent.{CountDownLatch, Executors, TimeUnit}
-import munit.FunSuite
 import scala.jdk.CollectionConverters.*
 
 final class GroupAdminReadViewSuite extends FunSuite:

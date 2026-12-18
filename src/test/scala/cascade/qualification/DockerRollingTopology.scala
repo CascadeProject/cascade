@@ -10,12 +10,10 @@ private[qualification] final case class DockerRollingTopology(prefix: String, no
   require(nodes.map(_.hostPort).distinct.size == 3, "rolling host ports must be unique")
 
   val networkName: String = s"$prefix-network"
-  def containerName(nodeId: Int): String = s"$prefix-node-$nodeId"
-  def volumeName(nodeId: Int): String = s"$prefix-data-$nodeId"
-  def bootstrapServers: String = nodes.map(node => s"127.0.0.1:${node.hostPort}").mkString(",")
-
   private val internalNodes: String = nodes.map(node => s"${node.id}@${containerName(node.id)}:9092").mkString(",")
   private val advertisedNodes: String = nodes.map(node => s"${node.id}@127.0.0.1:${node.hostPort}").mkString(",")
+
+  def bootstrapServers: String = nodes.map(node => s"127.0.0.1:${node.hostPort}").mkString(",")
 
   def runArguments(nodeId: Int, imageId: String): Vector[String] =
     val node = nodes.find(_.id == nodeId).getOrElse(throw IllegalArgumentException(s"unknown rolling node $nodeId"))
@@ -52,6 +50,10 @@ private[qualification] final case class DockerRollingTopology(prefix: String, no
       "--operations-host", "127.0.0.1",
       "--operations-port", "9404"
     )
+
+  def containerName(nodeId: Int): String = s"$prefix-node-$nodeId"
+
+  def volumeName(nodeId: Int): String = s"$prefix-data-$nodeId"
 
 private[qualification] object DockerRollingTopology:
   def forRun(runId: String, ports: Vector[Int]): DockerRollingTopology =

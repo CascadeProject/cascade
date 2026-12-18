@@ -6,20 +6,20 @@ import java.nio.file.{AtomicMoveNotSupportedException, Files, Path}
 import java.time.Instant
 
 final case class AdjacentImageRollingReport(
-    status: String,
-    startedAt: Instant,
-    elapsedSeconds: Double,
-    baseline: ReleaseImage,
-    candidate: ReleaseImage,
-    records: Int,
-    retries: Long,
-    leaderTransitionNode: Int,
-    rollbackBeforeUpgrade: Boolean,
-    compatibleDowngradeAfterUpgrade: Boolean,
-    exactRecovery: Boolean,
-    phases: Vector[String],
-    error: Option[String] = None
-):
+                                             status: String,
+                                             startedAt: Instant,
+                                             elapsedSeconds: Double,
+                                             baseline: ReleaseImage,
+                                             candidate: ReleaseImage,
+                                             records: Int,
+                                             retries: Long,
+                                             leaderTransitionNode: Int,
+                                             rollbackBeforeUpgrade: Boolean,
+                                             compatibleDowngradeAfterUpgrade: Boolean,
+                                             exactRecovery: Boolean,
+                                             phases: Vector[String],
+                                             error: Option[String] = None
+                                           ):
   require(Set("passed", "failed").contains(status), "rolling report status must be passed or failed")
   require(elapsedSeconds >= 0d, "rolling report elapsed time must be non-negative")
   require(records >= 0 && retries >= 0L, "rolling report counts must be non-negative")
@@ -32,7 +32,7 @@ final case class AdjacentImageRollingReport(
 
   private def escape(value: String): String =
     value.flatMap {
-      case '"'  => "\\\""
+      case '"' => "\\\""
       case '\\' => "\\\\"
       case '\n' => "\\n"
       case '\r' => "\\r"

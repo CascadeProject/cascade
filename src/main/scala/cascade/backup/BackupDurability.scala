@@ -2,8 +2,8 @@ package cascade.backup
 
 import java.io.IOException
 import java.nio.channels.FileChannel
-import java.nio.file.StandardOpenOption.{READ, WRITE}
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption.{READ, WRITE}
 
 private[backup] object BackupDurability:
   def forceFile(path: Path): Unit =
@@ -18,5 +18,5 @@ private[backup] object BackupDurability:
       finally channel.close()
     catch
       case _: UnsupportedOperationException => ()
-      case _: IOException                   => ()
+      case _: IOException => ()
 

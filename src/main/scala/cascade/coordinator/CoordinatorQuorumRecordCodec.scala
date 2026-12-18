@@ -4,9 +4,9 @@ import cascade.protocol.{ByteCursor, ByteWriter, ProtocolException}
 
 object CoordinatorQuorumRecordCodec:
   val Format: Short = 3
+  val MaximumBytes: Int = 128 * 1024 * 1024
   private val CertifiedFormat: Short = 2
   private val LegacyFormat: Short = 1
-  val MaximumBytes: Int = 128 * 1024 * 1024
 
   def encode(record: CoordinatorQuorumRecord): Array[Byte] =
     val writer = ByteWriter()

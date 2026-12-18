@@ -14,13 +14,13 @@ object RequestQuotaSnapshot:
   val Empty: RequestQuotaSnapshot = RequestQuotaSnapshot(0L, 0L, 0L, 0)
 
 final class RequestQuota(
-    bytesPerSecond: Long,
-    configuredBurstBytes: Long,
-    maxThrottleMillis: Long,
-    nanoTime: () => Long = () => System.nanoTime(),
-    clusterShareCount: () => Int = () => 1,
-    distributedReservation: (String, Int, Boolean) => Option[QuotaDecision] = (_, _, _) => None
-):
+                          bytesPerSecond: Long,
+                          configuredBurstBytes: Long,
+                          maxThrottleMillis: Long,
+                          nanoTime: () => Long = () => System.nanoTime(),
+                          clusterShareCount: () => Int = () => 1,
+                          distributedReservation: (String, Int, Boolean) => Option[QuotaDecision] = (_, _, _) => None
+                        ):
   require(bytesPerSecond >= 0L, "request quota cannot be negative")
   require(configuredBurstBytes >= 0L, "request quota burst cannot be negative")
   require(maxThrottleMillis >= 0L, "maximum throttle cannot be negative")
@@ -44,11 +44,11 @@ final class RequestQuota(
         bucket.reserve(bytes.toLong, localRate, localBurst, maxThrottleMillis, rejectExcess)
       }
       decision match
-        case decision @ QuotaDecision.Throttle(delay) =>
+        case decision@QuotaDecision.Throttle(delay) =>
           throttled.incrementAndGet(): Unit
           totalThrottleMillis.addAndGet(delay): Unit
           decision
-        case decision @ QuotaDecision.Rejected(_) =>
+        case decision@QuotaDecision.Rejected(_) =>
           rejected.incrementAndGet(): Unit
           decision
         case QuotaDecision.Allowed => QuotaDecision.Allowed

@@ -41,6 +41,8 @@ object BackupManifest:
     }
     (Vector(Header, s"created_at\t${manifest.createdAt}", s"file_count\t${manifest.entries.size}") ++ body).mkString("", "\n", "\n")
 
+  def read(path: Path): BackupManifest = decode(Files.readString(path, StandardCharsets.UTF_8))
+
   def decode(value: String): BackupManifest =
     val lines = value.linesIterator.toVector
     require(lines.length >= 3, "backup manifest is incomplete")
@@ -60,8 +62,6 @@ object BackupManifest:
         case _ => throw IllegalArgumentException("backup manifest entry is invalid")
     }
     BackupManifest(created, entries)
-
-  def read(path: Path): BackupManifest = decode(Files.readString(path, StandardCharsets.UTF_8))
 
 object Sha256:
   def file(path: Path): String =

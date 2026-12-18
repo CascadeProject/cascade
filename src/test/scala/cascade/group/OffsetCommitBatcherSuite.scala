@@ -1,9 +1,10 @@
 package cascade.group
 
 import cascade.protocol.Errors
-import java.util.concurrent.{CountDownLatch, Executors, TimeUnit, TimeoutException}
-import java.util.concurrent.atomic.AtomicInteger
 import munit.FunSuite
+
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.{CountDownLatch, Executors, TimeUnit, TimeoutException}
 
 final class OffsetCommitBatcherSuite extends FunSuite:
   private def command(id: String): OffsetCommitCommand =
@@ -22,7 +23,10 @@ final class OffsetCommitBatcherSuite extends FunSuite:
       _ => true
     )
     try
-      val results = (1 to 16).map(id => executor.submit[Short](() => { start.await(); batcher.commit(command(s"g$id")) }))
+      val results = (1 to 16).map(id => executor.submit[Short](() => {
+        start.await();
+        batcher.commit(command(s"g$id"))
+      }))
       start.countDown()
       results.foreach(result => assertEquals(result.get(5L, TimeUnit.SECONDS), Errors.None))
       assert(calls.get() < 16)
@@ -74,7 +78,10 @@ final class OffsetCommitBatcherSuite extends FunSuite:
         calls.incrementAndGet()
         commands.indices.map(admission).toVector, _ => true)
     try
-      val requests = (1 to 4).map(id => executor.submit[Short](() => { start.await(); batcher.commit(command(s"group-$id")) }))
+      val requests = (1 to 4).map(id => executor.submit[Short](() => {
+        start.await();
+        batcher.commit(command(s"group-$id"))
+      }))
       start.countDown()
       requests.foreach(result => assertEquals(result.get(5L, TimeUnit.SECONDS), Errors.None))
       assert(maximumBytes.get() <= 1024L)

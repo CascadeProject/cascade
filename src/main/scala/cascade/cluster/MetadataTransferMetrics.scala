@@ -14,6 +14,9 @@ final class MetadataTransferMetrics:
   private val fallbacks = AtomicLong(0L)
 
   def recordDelta(bytes: Int): Unit = deltaBytes.addAndGet(bytes.toLong): Unit
+
   def recordFull(bytes: Int): Unit = fullBytes.addAndGet(bytes.toLong): Unit
+
   def recordFallback(): Unit = fallbacks.incrementAndGet(): Unit
+
   def snapshot: MetadataTransferSnapshot = MetadataTransferSnapshot(deltaBytes.get(), fullBytes.get(), fallbacks.get())

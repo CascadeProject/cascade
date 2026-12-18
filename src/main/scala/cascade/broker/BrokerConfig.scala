@@ -6,40 +6,41 @@ import cascade.group.OffsetBatchConfig
 import cascade.operations.OperationsConfig
 import cascade.security.*
 import cascade.storage.{CleanupPolicy, FlushPolicy, StorageLifecycleConfig}
+
 import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
 
 final case class BrokerConfig(
-    bindHost: String = "0.0.0.0",
-    port: Int = 9092,
-    advertisedHost: String = "localhost",
-    advertisedPort: Option[Int] = None,
-    dataDirectory: Path = Paths.get("data"),
-    maxRequestBytes: Int = 100 * 1024 * 1024,
-    segmentBytes: Long = 128L * 1024 * 1024,
-    flushPolicy: FlushPolicy = FlushPolicy.Periodic,
-    flushIntervalMillis: Long = 1000L,
-    flushBytes: Long = 64L * 1024 * 1024,
-    nodeId: Int = 1,
-    clusterNodes: Vector[ClusterNode] = Vector.empty,
-    advertisedClusterNodes: Vector[ClusterNode] = Vector.empty,
-    controllerId: Int = 1,
-    defaultReplicationFactor: Int = 1,
-    minInSyncReplicas: Int = 1,
-    peerTimeoutMillis: Int = 3000,
-    replicaRecoveryTimeoutMillis: Int = 300000,
-    replicaRecoveryChunkBytes: Int = 8 * 1024 * 1024,
-    controllerHeartbeatMillis: Int = 250,
-    controllerElectionTimeoutMillis: Int = 1500,
-    storageLifecycle: StorageLifecycleConfig = StorageLifecycleConfig(),
-    security: BrokerSecurityConfig = BrokerSecurityConfig(),
-    operations: OperationsConfig = OperationsConfig(),
-    autoCreateTopics: Boolean = true,
-    offsetBatch: OffsetBatchConfig = OffsetBatchConfig(),
-    coordinatorPublication: CoordinatorPublicationConfig = CoordinatorPublicationConfig(),
-    coordinatorQuorum: CoordinatorQuorumConfig = CoordinatorQuorumConfig()
-):
+                               bindHost: String = "0.0.0.0",
+                               port: Int = 9092,
+                               advertisedHost: String = "localhost",
+                               advertisedPort: Option[Int] = None,
+                               dataDirectory: Path = Paths.get("data"),
+                               maxRequestBytes: Int = 100 * 1024 * 1024,
+                               segmentBytes: Long = 128L * 1024 * 1024,
+                               flushPolicy: FlushPolicy = FlushPolicy.Periodic,
+                               flushIntervalMillis: Long = 1000L,
+                               flushBytes: Long = 64L * 1024 * 1024,
+                               nodeId: Int = 1,
+                               clusterNodes: Vector[ClusterNode] = Vector.empty,
+                               advertisedClusterNodes: Vector[ClusterNode] = Vector.empty,
+                               controllerId: Int = 1,
+                               defaultReplicationFactor: Int = 1,
+                               minInSyncReplicas: Int = 1,
+                               peerTimeoutMillis: Int = 3000,
+                               replicaRecoveryTimeoutMillis: Int = 300000,
+                               replicaRecoveryChunkBytes: Int = 8 * 1024 * 1024,
+                               controllerHeartbeatMillis: Int = 250,
+                               controllerElectionTimeoutMillis: Int = 1500,
+                               storageLifecycle: StorageLifecycleConfig = StorageLifecycleConfig(),
+                               security: BrokerSecurityConfig = BrokerSecurityConfig(),
+                               operations: OperationsConfig = OperationsConfig(),
+                               autoCreateTopics: Boolean = true,
+                               offsetBatch: OffsetBatchConfig = OffsetBatchConfig(),
+                               coordinatorPublication: CoordinatorPublicationConfig = CoordinatorPublicationConfig(),
+                               coordinatorQuorum: CoordinatorQuorumConfig = CoordinatorQuorumConfig()
+                             ):
   require(port >= 0 && port <= 65535, "port must be between 0 and 65535")
   require(advertisedPort.forall(value => value > 0 && value <= 65535), "advertised port must be valid")
   require(maxRequestBytes >= 1024, "max request size must be at least 1 KiB")
@@ -290,6 +291,7 @@ object BrokerConfig:
         loop(tail, config.copy(operations = config.operations.copy(capacityAlerts = config.operations.capacityAlerts.copy(repeatIntervalMillis = value.toLong))))
       case "--no-auto-create" :: tail => loop(tail, config.copy(autoCreateTopics = false))
       case option :: _ => throw IllegalArgumentException(s"unknown or incomplete option: $option")
+
     val parsed = loop(arguments.toList, BrokerConfig())
     parsed.security.validate()
     parsed.operations.validate()

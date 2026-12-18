@@ -1,7 +1,8 @@
 package cascade.security
 
-import java.nio.file.Files
 import munit.FunSuite
+
+import java.nio.file.Files
 
 final class AuditLogSuite extends FunSuite:
   test("writes durable JSON lines without allowing field injection") {

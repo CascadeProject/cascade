@@ -1,23 +1,17 @@
 package cascade.security
 
-import java.security.KeyStore
 import java.nio.file.{Files, Path}
+import java.security.KeyStore
 import java.util.Arrays
 
 object SecurityTestSupport:
   val StorePassword = "cascade-test-password"
 
-  final case class MutualTlsMaterial(
-      keyStores: Map[Int, Path],
-      trustStore: Path,
-      principals: Map[Int, String]
-  )
-
   def createKeyStore(
-      directory: Path,
-      name: String = "broker.p12",
-      subjectAlternativeNames: String = "dns:localhost,ip:127.0.0.1"
-  ): Path =
+                      directory: Path,
+                      name: String = "broker.p12",
+                      subjectAlternativeNames: String = "dns:localhost,ip:127.0.0.1"
+                    ): Path =
     val path = directory.resolve(name)
     runKeytool(
       "-genkeypair",
@@ -36,10 +30,10 @@ object SecurityTestSupport:
     path
 
   def createMutualTlsMaterial(
-      directory: Path,
-      nodeIds: Vector[Int],
-      validityDays: Int = 2
-  ): MutualTlsMaterial =
+                               directory: Path,
+                               nodeIds: Vector[Int],
+                               validityDays: Int = 2
+                             ): MutualTlsMaterial =
     require(nodeIds.nonEmpty && nodeIds.distinct.size == nodeIds.size, "mutual TLS node IDs must be non-empty and unique")
     require(validityDays > 0, "mutual TLS validity must be positive")
     val caStore = directory.resolve("ca.p12")
@@ -95,6 +89,14 @@ object SecurityTestSupport:
       nodeIds.map(nodeId => nodeId -> s"CN=broker-$nodeId,OU=Test,O=Cascade").toMap
     )
 
+  private def runKeytool(arguments: String*): Unit =
+    val javaHome = Path.of(System.getProperty("java.home"))
+    val executable = javaHome.resolve("bin").resolve(if System.getProperty("os.name").startsWith("Windows") then "keytool.exe" else "keytool")
+    val process = ProcessBuilder((executable.toString +: arguments) *).redirectErrorStream(true).start()
+    val output = String(process.getInputStream.readAllBytes())
+    val exitCode = process.waitFor()
+    if exitCode != 0 then throw IllegalStateException(s"keytool failed ($exitCode): $output")
+
   def combineTrustStores(directory: Path, name: String, sources: Vector[Path]): Path =
     require(sources.nonEmpty, "at least one trust store is required")
     val password = StorePassword.toCharArray
@@ -128,10 +130,8 @@ object SecurityTestSupport:
         deletion.iterator().asScala.toVector.sortBy(_.getNameCount).reverse.foreach(path => Files.deleteIfExists(path): Unit)
       finally deletion.close()
 
-  private def runKeytool(arguments: String*): Unit =
-    val javaHome = Path.of(System.getProperty("java.home"))
-    val executable = javaHome.resolve("bin").resolve(if System.getProperty("os.name").startsWith("Windows") then "keytool.exe" else "keytool")
-    val process = ProcessBuilder((executable.toString +: arguments)*).redirectErrorStream(true).start()
-    val output = String(process.getInputStream.readAllBytes())
-    val exitCode = process.waitFor()
-    if exitCode != 0 then throw IllegalStateException(s"keytool failed ($exitCode): $output")
+  final case class MutualTlsMaterial(
+                                      keyStores: Map[Int, Path],
+                                      trustStore: Path,
+                                      principals: Map[Int, String]
+                                    )

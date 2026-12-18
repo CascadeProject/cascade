@@ -1,28 +1,28 @@
 package cascade.group
 
 private[cascade] final case class GroupAdminMember(
-    memberId: String,
-    groupInstanceId: Option[String],
-    clientId: String,
-    clientHost: String,
-    metadata: Vector[Byte],
-    assignment: Vector[Byte]
-)
+                                                    memberId: String,
+                                                    groupInstanceId: Option[String],
+                                                    clientId: String,
+                                                    clientHost: String,
+                                                    metadata: Vector[Byte],
+                                                    assignment: Vector[Byte]
+                                                  )
 
 private[cascade] final case class GroupAdminDescription(
-    groupId: String,
-    state: String,
-    protocolType: String,
-    protocolData: String,
-    members: Vector[GroupAdminMember],
-    groupType: String = "Classic"
-)
+                                                         groupId: String,
+                                                         state: String,
+                                                         protocolType: String,
+                                                         protocolData: String,
+                                                         members: Vector[GroupAdminMember],
+                                                         groupType: String = "Classic"
+                                                       )
 
 /** Immutable administrative view derived only from acknowledged group state. */
-private[cascade] final case class GroupAdminReadView private (
-    imageVersion: Long,
-    descriptions: Map[String, GroupAdminDescription]
-):
+private[cascade] final case class GroupAdminReadView private(
+                                                              imageVersion: Long,
+                                                              descriptions: Map[String, GroupAdminDescription]
+                                                            ):
   lazy val groups: Vector[GroupAdminDescription] = descriptions.valuesIterator.toVector.sortBy(_.groupId)
 
   def get(groupId: String): Option[GroupAdminDescription] = descriptions.get(groupId)
@@ -73,7 +73,7 @@ private[cascade] object GroupAdminReadView:
     GroupAdminReadView(image.version, classic ++ consumers ++ offsets)
 
   private def stateName(status: GroupStatus): String = status match
-    case GroupStatus.Empty               => "Empty"
-    case GroupStatus.PreparingRebalance  => "PreparingRebalance"
+    case GroupStatus.Empty => "Empty"
+    case GroupStatus.PreparingRebalance => "PreparingRebalance"
     case GroupStatus.CompletingRebalance => "CompletingRebalance"
-    case GroupStatus.Stable              => "Stable"
+    case GroupStatus.Stable => "Stable"

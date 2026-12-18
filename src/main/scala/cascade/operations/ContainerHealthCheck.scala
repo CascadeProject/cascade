@@ -8,12 +8,12 @@ import java.time.Duration
 import scala.util.control.NonFatal
 
 final case class ContainerHealthCheckConfig(
-    host: String,
-    port: Int,
-    timeoutMillis: Int,
-    tokenFile: Option[Path],
-    path: String = "/ready"
-)
+                                             host: String,
+                                             port: Int,
+                                             timeoutMillis: Int,
+                                             tokenFile: Option[Path],
+                                             path: String = "/ready"
+                                           )
 
 object ContainerHealthCheck:
   private val DefaultHost = "127.0.0.1"
@@ -49,6 +49,15 @@ object ContainerHealthCheck:
       tokenFile = environment.get("CASCADE_HEALTHCHECK_TOKEN_FILE").filter(_.nonEmpty).map(Paths.get(_))
     )
 
+  private def nonEmpty(value: String, description: String): Either[String, String] =
+    val normalized = value.trim
+    Either.cond(normalized.nonEmpty, normalized, s"$description must not be empty")
+
+  private def integer(value: String, description: String, minimum: Int, maximum: Int): Either[String, Int] =
+    value.toIntOption.filter(number => number >= minimum && number <= maximum).toRight(
+      s"$description must be an integer from $minimum through $maximum"
+    )
+
   private[operations] def probe(config: ContainerHealthCheckConfig): Either[String, Unit] =
     try
       val timeout = Duration.ofMillis(config.timeoutMillis.toLong)
@@ -66,15 +75,6 @@ object ContainerHealthCheck:
       else Left(s"HTTP ${response.statusCode()}")
     catch
       case NonFatal(error) => Left(Option(error.getMessage).filter(_.nonEmpty).getOrElse(error.getClass.getSimpleName))
-
-  private def nonEmpty(value: String, description: String): Either[String, String] =
-    val normalized = value.trim
-    Either.cond(normalized.nonEmpty, normalized, s"$description must not be empty")
-
-  private def integer(value: String, description: String, minimum: Int, maximum: Int): Either[String, Int] =
-    value.toIntOption.filter(number => number >= minimum && number <= maximum).toRight(
-      s"$description must be an integer from $minimum through $maximum"
-    )
 
   private[operations] def probePath(value: String): Either[String, String] =
     Either.cond(Set("/live", "/ready").contains(value), value, "health-check path must be /live or /ready")

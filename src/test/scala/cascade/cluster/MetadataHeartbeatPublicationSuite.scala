@@ -3,8 +3,9 @@ package cascade.cluster
 import cascade.coordinator.CoordinatorProbe
 import cascade.fault.{FaultCluster, FaultSelector, PeerPause}
 import cascade.protocol.{ByteCursor, Errors}
-import java.util.concurrent.{CountDownLatch, Executors, TimeUnit}
 import munit.FunSuite
+
+import java.util.concurrent.{CountDownLatch, Executors, TimeUnit}
 
 final class MetadataHeartbeatPublicationSuite extends FunSuite:
   test("heartbeat reconciliation waits for a follower-first metadata publication to settle") {
@@ -53,11 +54,13 @@ final class MetadataHeartbeatPublicationSuite extends FunSuite:
       // ReentrantLock parks the monitor thread. Check the actual owner as well as the
       // waiter's stack so an unrelated heartbeat wait cannot satisfy the barrier.
       val threads = java.lang.management.ManagementFactory.getThreadMXBean
+
       def reconciliationBlocked: Boolean = threads.dumpAllThreads(false, true).exists { thread =>
         thread.getThreadName == "cascade-cluster-monitor" && thread.getThreadState == Thread.State.WAITING &&
           thread.getLockOwnerName == "cascade-coordinator-publisher" &&
           thread.getStackTrace.exists(_.getMethodName == "sendHeartbeats")
       }
+
       val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5L)
       var blocked = reconciliationBlocked
       while !blocked && !result.isDone && System.nanoTime() < deadline do

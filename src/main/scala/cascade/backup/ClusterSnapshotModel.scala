@@ -4,12 +4,12 @@ import java.time.Instant
 import java.util.UUID
 
 final case class ClusterSnapshotIdentity(
-    snapshotId: UUID,
-    controllerId: Int,
-    controllerTerm: Long,
-    metadataVersion: Long,
-    metadataSha256: String
-):
+                                          snapshotId: UUID,
+                                          controllerId: Int,
+                                          controllerTerm: Long,
+                                          metadataVersion: Long,
+                                          metadataSha256: String
+                                        ):
   require(controllerId >= 0, "snapshot controller ID must be non-negative")
   require(controllerTerm >= 0L, "snapshot controller term must be non-negative")
   require(metadataVersion >= 0L, "snapshot metadata version must be non-negative")
@@ -21,14 +21,14 @@ final case class SnapshotWatermark(topic: String, partition: Int, highWatermark:
   require(highWatermark >= 0L, "snapshot high watermark must be non-negative")
 
 final case class NodeSnapshotArtifact(
-    nodeId: Int,
-    directoryId: String,
-    artifactDirectory: String,
-    manifestSha256: String,
-    fileCount: Int,
-    totalBytes: Long,
-    watermarks: Vector[SnapshotWatermark]
-):
+                                       nodeId: Int,
+                                       directoryId: String,
+                                       artifactDirectory: String,
+                                       manifestSha256: String,
+                                       fileCount: Int,
+                                       totalBytes: Long,
+                                       watermarks: Vector[SnapshotWatermark]
+                                     ):
   require(nodeId >= 0, "snapshot node ID must be non-negative")
   private val parsedDirectoryId = UUID.fromString(directoryId)
   require(parsedDirectoryId.getMostSignificantBits != 0L || parsedDirectoryId.getLeastSignificantBits != 0L,
@@ -43,10 +43,10 @@ final case class NodeSnapshotArtifact(
   )
 
 final case class ClusterSnapshotManifest(
-    identity: ClusterSnapshotIdentity,
-    createdAt: Instant,
-    nodes: Vector[NodeSnapshotArtifact]
-):
+                                          identity: ClusterSnapshotIdentity,
+                                          createdAt: Instant,
+                                          nodes: Vector[NodeSnapshotArtifact]
+                                        ):
   require(nodes.nonEmpty, "cluster snapshot must contain at least one node artifact")
   require(nodes.map(_.nodeId).distinct.size == nodes.size, "cluster snapshot node IDs must be unique")
   require(nodes.map(_.directoryId).distinct.size == nodes.size, "cluster snapshot directory IDs must be unique")

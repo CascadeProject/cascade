@@ -1,7 +1,8 @@
 package cascade.qualification
 
-import java.time.Instant
 import munit.FunSuite
+
+import java.time.Instant
 
 final class CoordinatorScaleReportSuite extends FunSuite:
   test("serializes acknowledged read evidence in the stable qualification schema") {

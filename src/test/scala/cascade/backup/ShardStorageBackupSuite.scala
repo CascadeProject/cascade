@@ -1,8 +1,9 @@
 package cascade.backup
 
 import cascade.cluster.{MetadataDeltaFixture, MetadataStore, ShardObjectStore, ShardStorageFixture}
-import java.nio.file.Files
 import munit.FunSuite
+
+import java.nio.file.Files
 
 final class ShardStorageBackupSuite extends FunSuite:
   test("a consistent backup restores the journal and every referenced shard object") {

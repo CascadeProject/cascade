@@ -1,18 +1,15 @@
 package cascade.qualification
 
 import cascade.coordinator.*
-import cascade.group.*
 import cascade.delivery.*
+import cascade.group.*
+
 import java.lang.management.ManagementFactory
 import java.nio.file.{Files, Path}
 import java.time.Instant
-import scala.sys.process.*
 
 /** In-process preparation benchmark, not a broker throughput or durability benchmark. */
 object CoordinatorSnapshotQualification:
-  final case class Sample(mode: String, trial: Int, millis: Double, cpuMillis: Double, allocatedBytes: Long, encoded: Long, reused: Long):
-    def json: String = f"""{"mode":"$mode","trial":$trial,"milliseconds":$millis%.3f,"cpu_milliseconds":$cpuMillis%.3f,"allocated_bytes":$allocatedBytes,"encoded_shards":$encoded,"reused_shards":$reused}"""
-
   def main(arguments: Array[String]): Unit =
     require(arguments.length % 2 == 0, "options require values")
     val pairs = arguments.grouped(2).map(a => a(0) -> a(1)).toVector
@@ -23,8 +20,7 @@ object CoordinatorSnapshotQualification:
     val iterations = options.getOrElse("--iterations", "500").toInt
     val startedAt = Instant.now()
     val samples = run(groups, iterations)
-    val revision = Seq("git", "rev-parse", "HEAD").!!.trim +
-      (if Seq("git", "status", "--porcelain").!!.trim.nonEmpty then "+working-tree" else "")
+    val revision = SoakEvidence.currentRevision()
     val json = s"""{"status":"passed","scope":"candidate preparation only; excludes live group capture, quorum, disk and installation","started_at":"$startedAt","revision":"$revision","groups":$groups,"producers":$groups,"iterations":$iterations,"trials":4,"warmup_per_trial":${math.min(100, iterations)},"byte_exact_verified":$iterations,"java_version":"${System.getProperty("java.version")}","samples":${samples.map(_.json).mkString("[", ",", "]")}}"""
     val report = Path.of(options.getOrElse("--report", "artifacts/coordinator-snapshot.json")).toAbsolutePath
     Files.createDirectories(report.getParent)
@@ -45,18 +41,23 @@ object CoordinatorSnapshotQualification:
         producers = delivery.producers.updated(index, delivery.producers(index).copy(producerEpoch = (i % 30000).toShort)))
       nextGroups -> nextDelivery
     }.tail.toVector
+
     def legacy(input: (GroupImage, DeliveryImage)): Vector[Vector[Byte]] =
       CoordinatorShardState.payloads(GroupCodec.encode(input._1).toVector, DeliveryCodec.encode(input._2).toVector)
+
     val verified = CoordinatorSnapshotCache()
-    inputs.foreach { case input @ (group, delivery) =>
+    inputs.foreach { case input@(group, delivery) =>
       require(verified.capture(group, delivery).payloads == legacy(input), "cached and full serialization disagree")
     }
     val bean = ManagementFactory.getThreadMXBean
     val allocation = bean match
       case value: com.sun.management.ThreadMXBean if value.isThreadAllocatedMemorySupported && value.isThreadAllocatedMemoryEnabled => Some(value)
       case _ => None
+
     def allocated: Long = allocation.map(_.getThreadAllocatedBytes(Thread.currentThread().threadId())).getOrElse(-1L)
+
     def cpu: Long = if bean.isCurrentThreadCpuTimeSupported && bean.isThreadCpuTimeEnabled then bean.getCurrentThreadCpuTime else -1L
+
     (0 until 4).toVector.flatMap { trial =>
       val modes = if trial % 2 == 0 then Vector("full", "cached") else Vector("cached", "full")
       modes.map { mode =>
@@ -64,6 +65,7 @@ object CoordinatorSnapshotQualification:
         var encoded = 0L
         var reused = 0L
         var bytes = 0L
+
         def capture(input: (GroupImage, DeliveryImage)): Unit =
           if mode == "full" then
             bytes += legacy(input).iterator.map(_.size.toLong).sum
@@ -73,6 +75,7 @@ object CoordinatorSnapshotQualification:
             bytes += result.payloads.iterator.map(_.size.toLong).sum
             encoded += result.encoded
             reused += result.reused
+
         inputs.take(math.min(100, iterations)).foreach(capture)
         encoded = 0L
         reused = 0L
@@ -87,3 +90,6 @@ object CoordinatorSnapshotQualification:
         Sample(mode, trial, nanos / 1000000d, if beforeCpu < 0L then -1d else cpuNanos / 1000000d, allocatedBytes, encoded, reused)
       }
     }
+
+  final case class Sample(mode: String, trial: Int, millis: Double, cpuMillis: Double, allocatedBytes: Long, encoded: Long, reused: Long):
+    def json: String = f"""{"mode":"$mode","trial":$trial,"milliseconds":$millis%.3f,"cpu_milliseconds":$cpuMillis%.3f,"allocated_bytes":$allocatedBytes,"encoded_shards":$encoded,"reused_shards":$reused}"""

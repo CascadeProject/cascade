@@ -2,15 +2,17 @@ package cascade.group
 
 import cascade.protocol.{ByteCursor, ByteWriter, ProtocolException}
 import cascade.storage.AtomicFileLifecycle
+
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
-import java.nio.file.StandardOpenOption
-import java.nio.file.{Files, Path}
+import java.nio.file.{Files, Path, StandardOpenOption}
 import java.util.zip.CRC32C
 import scala.collection.mutable
 
 final case class GroupOffsetKey(groupId: String, topic: String, partition: Int)
+
 final case class CommittedOffset(offset: Long, leaderEpoch: Int, metadata: Option[String], committedAtMillis: Long)
+
 final case class OffsetCommitValue(key: GroupOffsetKey, value: CommittedOffset)
 
 /** Durable append-only committed-offset journal with checksum validation and partial-tail recovery. */
@@ -20,14 +22,14 @@ final class OffsetStore(path: Path) extends AutoCloseable:
 
   Option(path.getParent).foreach(directory => Files.createDirectories(directory): Unit)
   Option(path.getParent).foreach(AtomicFileLifecycle.recoverReplacements)
-  private var channel = openChannel()
   private val offsets = mutable.HashMap.empty[GroupOffsetKey, CommittedOffset]
   private val keysByGroup = mutable.HashMap.empty[String, mutable.HashSet[GroupOffsetKey]]
+  private val pendingUpserts = mutable.LinkedHashMap.empty[GroupOffsetKey, CommittedOffset]
+  private val pendingRemovals = mutable.HashSet.empty[GroupOffsetKey]
+  private var channel = openChannel()
   private var cachedEntries: Option[Vector[OffsetCommitValue]] = None
   private var appendPosition = recover()
   @volatile private var acknowledged = OffsetReadView.from(offsets.iterator.map { case (key, value) => OffsetCommitValue(key, value) })
-  private val pendingUpserts = mutable.LinkedHashMap.empty[GroupOffsetKey, CommittedOffset]
-  private val pendingRemovals = mutable.HashSet.empty[GroupOffsetKey]
   private var closed = false
 
   def commit(values: Vector[OffsetCommitValue], durable: Boolean = true, publish: Boolean = true): Unit = synchronized {
@@ -49,16 +51,12 @@ final class OffsetStore(path: Path) extends AutoCloseable:
       if publish then publishAcknowledged()
   }
 
-  def entries: Vector[OffsetCommitValue] = synchronized {
-    cachedEntries.getOrElse {
-      val result = offsets.iterator
-        .map { case (key, value) => OffsetCommitValue(key, value) }
-        .toVector
-        .sortBy(value => (value.key.groupId, value.key.topic, value.key.partition))
-      cachedEntries = Some(result)
-      result
-    }
-  }
+  private def writeFully(buffer: ByteBuffer, start: Long): Unit =
+    var position = start
+    while buffer.hasRemaining do
+      val written = channel.write(buffer, position)
+      if written <= 0 then throw ProtocolException("offset store made no append progress")
+      position += written
 
   /** Replaces the in-memory view after installing an authoritative quorum snapshot. */
   def install(values: Vector[OffsetCommitValue]): Unit = synchronized {
@@ -75,6 +73,58 @@ final class OffsetStore(path: Path) extends AutoCloseable:
 
   def acknowledgedView: OffsetReadView = acknowledged
 
+  def get(key: GroupOffsetKey): Option[CommittedOffset] = acknowledged.get(key)
+
+  def all(groupId: String): Vector[(GroupOffsetKey, CommittedOffset)] = acknowledged.all(groupId)
+
+  def journalSize: Long = synchronized(channel.size())
+
+  def expireBefore(
+                    cutoffMillis: Long,
+                    durable: Boolean = true,
+                    eligible: GroupOffsetKey => Boolean = _ => true,
+                    publish: Boolean = true
+                  ): Vector[GroupOffsetKey] = synchronized {
+    ensureOpen()
+    val expired = offsets.iterator.collect { case (key, value) if value.committedAtMillis < cutoffMillis && eligible(key) => key }.toVector
+    expired.foreach { key =>
+      offsets.remove(key): Unit
+      keysByGroup.get(key.groupId).foreach { keys =>
+        keys.remove(key): Unit
+        if keys.isEmpty then keysByGroup.remove(key.groupId): Unit
+      }
+    }
+    if expired.nonEmpty then
+      cachedEntries = None
+      expired.foreach { key =>
+        pendingUpserts -= key
+        pendingRemovals += key
+      }
+    if durable && expired.nonEmpty then compact()
+    if publish then publishAcknowledged()
+    expired.sortBy(key => (key.groupId, key.topic, key.partition))
+  }
+
+  /** Removes every offset for one administratively deleted group. */
+  def removeGroup(
+                   groupId: String,
+                   durable: Boolean = true,
+                   publish: Boolean = true
+                 ): Vector[GroupOffsetKey] = synchronized {
+    ensureOpen()
+    val removed = keysByGroup.remove(groupId).fold(Vector.empty[GroupOffsetKey])(_.toVector)
+      .sortBy(key => (key.topic, key.partition))
+    removed.foreach { key =>
+      offsets.remove(key): Unit
+      pendingUpserts -= key
+      pendingRemovals += key
+    }
+    if removed.nonEmpty then cachedEntries = None
+    if durable && removed.nonEmpty then compact()
+    if publish then publishAcknowledged()
+    removed
+  }
+
   def publishAcknowledged(): Unit = synchronized {
     ensureOpen()
     if pendingUpserts.nonEmpty || pendingRemovals.nonEmpty then
@@ -83,12 +133,6 @@ final class OffsetStore(path: Path) extends AutoCloseable:
       pendingUpserts.clear()
       pendingRemovals.clear()
   }
-
-  def get(key: GroupOffsetKey): Option[CommittedOffset] = acknowledged.get(key)
-
-  def all(groupId: String): Vector[(GroupOffsetKey, CommittedOffset)] = acknowledged.all(groupId)
-
-  def journalSize: Long = synchronized(channel.size())
 
   /** Rewrites only the latest value for every key and installs it with one atomic rename. */
   def compact(): Unit = synchronized {
@@ -117,58 +161,55 @@ final class OffsetStore(path: Path) extends AutoCloseable:
     appendPosition = position
   }
 
-  def expireBefore(
-      cutoffMillis: Long,
-      durable: Boolean = true,
-      eligible: GroupOffsetKey => Boolean = _ => true,
-      publish: Boolean = true
-  ): Vector[GroupOffsetKey] = synchronized {
-    ensureOpen()
-    val expired = offsets.iterator.collect { case (key, value) if value.committedAtMillis < cutoffMillis && eligible(key) => key }.toVector
-    expired.foreach { key =>
-      offsets.remove(key): Unit
-      keysByGroup.get(key.groupId).foreach { keys =>
-        keys.remove(key): Unit
-        if keys.isEmpty then keysByGroup.remove(key.groupId): Unit
-      }
+  private def encode(entry: OffsetCommitValue): Array[Byte] =
+    val payload = ByteWriter()
+      .writeShort(RecordVersion)
+      .writeString(entry.key.groupId)
+      .writeString(entry.key.topic)
+      .writeInt(entry.key.partition)
+      .writeLong(entry.value.offset)
+      .writeInt(entry.value.leaderEpoch)
+      .writeNullableString(entry.value.metadata)
+      .writeLong(entry.value.committedAtMillis)
+      .result()
+    val checksum = CRC32C()
+    checksum.update(payload, 0, payload.length)
+    ByteWriter(payload.length + 8)
+      .writeInt(payload.length)
+      .writeBytes(payload)
+      .writeInt(checksum.getValue.toInt)
+      .result()
+
+  def entries: Vector[OffsetCommitValue] = synchronized {
+    cachedEntries.getOrElse {
+      val result = offsets.iterator
+        .map { case (key, value) => OffsetCommitValue(key, value) }
+        .toVector
+        .sortBy(value => (value.key.groupId, value.key.topic, value.key.partition))
+      cachedEntries = Some(result)
+      result
     }
-    if expired.nonEmpty then
-      cachedEntries = None
-      expired.foreach { key =>
-        pendingUpserts -= key
-        pendingRemovals += key
-      }
-    if durable && expired.nonEmpty then compact()
-    if publish then publishAcknowledged()
-    expired.sortBy(key => (key.groupId, key.topic, key.partition))
   }
 
-  /** Removes every offset for one administratively deleted group. */
-  def removeGroup(
-      groupId: String,
-      durable: Boolean = true,
-      publish: Boolean = true
-  ): Vector[GroupOffsetKey] = synchronized {
-    ensureOpen()
-    val removed = keysByGroup.remove(groupId).fold(Vector.empty[GroupOffsetKey])(_.toVector)
-      .sortBy(key => (key.topic, key.partition))
-    removed.foreach { key =>
-      offsets.remove(key): Unit
-      pendingUpserts -= key
-      pendingRemovals += key
-    }
-    if removed.nonEmpty then cachedEntries = None
-    if durable && removed.nonEmpty then compact()
-    if publish then publishAcknowledged()
-    removed
-  }
+  private def ensureOpen(): Unit =
+    if closed then throw IllegalStateException("offset store is closed")
+
+  private def writeFully(target: FileChannel, buffer: ByteBuffer, start: Long): Unit =
+    var position = start
+    while buffer.hasRemaining do
+      val written = target.write(buffer, position)
+      if written <= 0 then throw ProtocolException("offset compaction made no write progress")
+      position += written
+
+  private def openChannel(): FileChannel =
+    FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE)
 
   /** Removes selected offsets while preserving every other group entry. */
   def remove(
-      keys: Vector[GroupOffsetKey],
-      durable: Boolean = true,
-      publish: Boolean = true
-  ): Vector[GroupOffsetKey] = synchronized {
+              keys: Vector[GroupOffsetKey],
+              durable: Boolean = true,
+              publish: Boolean = true
+            ): Vector[GroupOffsetKey] = synchronized {
     ensureOpen()
     val removed = keys.distinct.filter(offsets.contains).sortBy(key => (key.groupId, key.topic, key.partition))
     removed.foreach { key =>
@@ -191,25 +232,6 @@ final class OffsetStore(path: Path) extends AutoCloseable:
       closed = true
       AtomicFileLifecycle.forceAndClose(channel)
   }
-
-  private def encode(entry: OffsetCommitValue): Array[Byte] =
-    val payload = ByteWriter()
-      .writeShort(RecordVersion)
-      .writeString(entry.key.groupId)
-      .writeString(entry.key.topic)
-      .writeInt(entry.key.partition)
-      .writeLong(entry.value.offset)
-      .writeInt(entry.value.leaderEpoch)
-      .writeNullableString(entry.value.metadata)
-      .writeLong(entry.value.committedAtMillis)
-      .result()
-    val checksum = CRC32C()
-    checksum.update(payload, 0, payload.length)
-    ByteWriter(payload.length + 8)
-      .writeInt(payload.length)
-      .writeBytes(payload)
-      .writeInt(checksum.getValue.toInt)
-      .result()
 
   private def recover(): Long =
     val fileSize = channel.size()
@@ -243,6 +265,10 @@ final class OffsetStore(path: Path) extends AutoCloseable:
       channel.force(true)
     position
 
+  private def put(entry: OffsetCommitValue): Unit =
+    offsets.update(entry.key, entry.value)
+    keysByGroup.getOrElseUpdate(entry.key.groupId, mutable.HashSet.empty).add(entry.key): Unit
+
   private def decode(payload: Array[Byte]): OffsetCommitValue =
     val cursor = ByteCursor(payload)
     val version = cursor.readShort()
@@ -252,27 +278,6 @@ final class OffsetStore(path: Path) extends AutoCloseable:
     cursor.ensureFullyRead()
     OffsetCommitValue(key, value)
 
-  private def ensureOpen(): Unit =
-    if closed then throw IllegalStateException("offset store is closed")
-
-  private def put(entry: OffsetCommitValue): Unit =
-    offsets.update(entry.key, entry.value)
-    keysByGroup.getOrElseUpdate(entry.key.groupId, mutable.HashSet.empty).add(entry.key): Unit
-
-  private def writeFully(buffer: ByteBuffer, start: Long): Unit =
-    var position = start
-    while buffer.hasRemaining do
-      val written = channel.write(buffer, position)
-      if written <= 0 then throw ProtocolException("offset store made no append progress")
-      position += written
-
-  private def writeFully(target: FileChannel, buffer: ByteBuffer, start: Long): Unit =
-    var position = start
-    while buffer.hasRemaining do
-      val written = target.write(buffer, position)
-      if written <= 0 then throw ProtocolException("offset compaction made no write progress")
-      position += written
-
   private def readFully(buffer: ByteBuffer, start: Long): Unit =
     var position = start
     while buffer.hasRemaining do
@@ -280,6 +285,3 @@ final class OffsetStore(path: Path) extends AutoCloseable:
       if read < 0 then throw ProtocolException("unexpected end of committed-offset journal")
       if read == 0 then throw ProtocolException("offset store made no read progress")
       position += read
-
-  private def openChannel(): FileChannel =
-    FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE)

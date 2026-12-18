@@ -2,8 +2,9 @@ package cascade.cluster
 
 import cascade.protocol.{ByteCursor, ByteWriter, ProtocolException}
 import cascade.storage.{CleanupPolicy, TopicLifecyclePolicy}
-import java.nio.file.{Files, StandardOpenOption}
 import munit.FunSuite
+
+import java.nio.file.{Files, StandardOpenOption}
 import scala.jdk.CollectionConverters.*
 
 final class MetadataStoreSuite extends FunSuite:

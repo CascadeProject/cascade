@@ -16,7 +16,7 @@ private[qualification] object ProcessCommandRunner extends CommandRunner:
   override def run(command: Vector[String], timeout: Duration): CommandResult =
     require(command.nonEmpty, "command must not be empty")
     require(!timeout.isZero && !timeout.isNegative, "command timeout must be positive")
-    val process = ProcessBuilder(command*).redirectErrorStream(true).start()
+    val process = ProcessBuilder(command *).redirectErrorStream(true).start()
     val lines = ConcurrentLinkedQueue[String]()
     val readerThread = Thread.ofVirtual().name(s"command-${process.pid()}-output").start(() =>
       val reader = BufferedReader(process.inputReader(StandardCharsets.UTF_8))
@@ -37,13 +37,10 @@ private[qualification] object ProcessCommandRunner extends CommandRunner:
     CommandResult(process.exitValue(), lines.iterator().asScala.toVector)
 
 private[qualification] final class DockerCli(
-    executable: String = "docker",
-    runner: CommandRunner = ProcessCommandRunner
-):
+                                              executable: String = "docker",
+                                              runner: CommandRunner = ProcessCommandRunner
+                                            ):
   require(executable.nonEmpty, "Docker executable must not be empty")
-
-  def execute(arguments: Seq[String], timeout: Duration = Duration.ofMinutes(2)): CommandResult =
-    runner.run(executable +: arguments.toVector, timeout)
 
   def requireSuccess(arguments: Seq[String], timeout: Duration = Duration.ofMinutes(2)): Vector[String] =
     val result = execute(arguments, timeout)
@@ -52,3 +49,6 @@ private[qualification] final class DockerCli(
         s"Docker command failed with exit ${result.exitCode}: ${arguments.mkString(" ")}; output=${result.output.mkString(" | ")}"
       )
     result.output
+
+  def execute(arguments: Seq[String], timeout: Duration = Duration.ofMinutes(2)): CommandResult =
+    runner.run(executable +: arguments.toVector, timeout)

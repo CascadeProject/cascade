@@ -15,13 +15,13 @@ enum EventLevel:
   case Info, Warn, Error
 
 final class StructuredLogger(
-    path: Option[Path],
-    maxBytes: Long,
-    retainedFiles: Int,
-    stderrEnabled: Boolean,
-    clock: () => Instant = () => Instant.now(),
-    stderr: PrintStream = System.err
-) extends AutoCloseable:
+                              path: Option[Path],
+                              maxBytes: Long,
+                              retainedFiles: Int,
+                              stderrEnabled: Boolean,
+                              clock: () => Instant = () => Instant.now(),
+                              stderr: PrintStream = System.err
+                            ) extends AutoCloseable:
   require(maxBytes >= 1024L, "structured log size must be at least 1 KiB")
   require(retainedFiles > 0, "structured log retention must be positive")
 
@@ -44,8 +44,6 @@ final class StructuredLogger(
       )
     )
 
-  def lastFailure: Option[String] = failure.get()
-
   def record(level: EventLevel, event: String, fields: Map[String, String] = Map.empty): Unit = synchronized {
     if closed.get() then return
     val line = encode(level, event, fields)
@@ -64,15 +62,6 @@ final class StructuredLogger(
           failure.set(Some(Option(error.getMessage).getOrElse(error.getClass.getSimpleName)))
           if !stderrEnabled then stderr.println(encode(EventLevel.Error, "structured_log_failure", Map("message" -> failure.get().get)))
     }
-  }
-
-  override def close(): Unit = synchronized {
-    if closed.compareAndSet(false, true) then
-      channel.foreach { current =>
-        current.force(false)
-        current.close()
-      }
-      channel = None
   }
 
   private def rotate(): Unit =
@@ -107,7 +96,7 @@ final class StructuredLogger(
   private def escape(value: String): String =
     val result = StringBuilder(value.length + 16)
     value.foreach {
-      case '"'  => result.append("\\\"")
+      case '"' => result.append("\\\"")
       case '\\' => result.append("\\\\")
       case '\b' => result.append("\\b")
       case '\f' => result.append("\\f")
@@ -118,6 +107,17 @@ final class StructuredLogger(
       case character => result.append(character)
     }
     result.result()
+
+  def lastFailure: Option[String] = failure.get()
+
+  override def close(): Unit = synchronized {
+    if closed.compareAndSet(false, true) then
+      channel.foreach { current =>
+        current.force(false)
+        current.close()
+      }
+      channel = None
+  }
 
 object StructuredLogger:
   def from(config: OperationsConfig): StructuredLogger =

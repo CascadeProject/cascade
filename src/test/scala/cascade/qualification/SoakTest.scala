@@ -1,35 +1,38 @@
 package cascade.qualification
 
 import cascade.broker.{BrokerConfig, KafkaBroker}
-import java.nio.file.{Files, Path, Paths}
-import java.time.Duration
-import java.time.Instant
-import java.util.Properties
-import java.util.concurrent.TimeUnit
 import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, NewTopic}
 import org.apache.kafka.clients.consumer.{ConsumerConfig, KafkaConsumer}
 import org.apache.kafka.clients.producer.{KafkaProducer, ProducerConfig, ProducerRecord}
 import org.apache.kafka.common.TopicPartition
 import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer}
+
+import java.nio.file.{Files, Path, Paths}
+import java.time.{Duration, Instant}
+import java.util.Properties
+import java.util.concurrent.TimeUnit
 import scala.jdk.CollectionConverters.*
 
 final case class SoakConfig(
-    durationSeconds: Long = 72L * 60 * 60,
-    tenants: Int = 8,
-    recordsPerCycle: Int = 100,
-    payloadBytes: Int = 512,
-    reportIntervalSeconds: Long = 60L,
-    keepData: Boolean = false,
-    reportPath: Option[Path] = None,
-    profile: SoakProfile = SoakProfile.Local,
-    rebalanceIntervalSeconds: Long = 5L * 60,
-    churnIntervalSeconds: Long = 15L * 60,
-    tlsRotationAfterSeconds: Long = 60L * 60,
-    abortEveryCycles: Int = 7,
-    finalRestart: Boolean = true,
-    quotaBytesPerSecond: Long = 16L * 1024 * 1024,
-    dataDirectory: Option[Path] = None
-):
+                             durationSeconds: Long = 72L * 60 * 60,
+                             tenants: Int = 8,
+                             recordsPerCycle: Int = 100,
+                             payloadBytes: Int = 512,
+                             reportIntervalSeconds: Long = 60L,
+                             keepData: Boolean = false,
+                             reportPath: Option[Path] = None,
+                             profile: SoakProfile = SoakProfile.Local,
+                             rebalanceIntervalSeconds: Long = 5L * 60,
+                             churnIntervalSeconds: Long = 15L * 60,
+                             tlsRotationAfterSeconds: Long = 60L * 60,
+                             abortEveryCycles: Int = 7,
+                             finalRestart: Boolean = true,
+                             quotaBytesPerSecond: Long = 16L * 1024 * 1024,
+                             dataDirectory: Option[Path] = None,
+                             minimumFreeBytes: Long = 2L << 30,
+                             maxDataBytes: Long = 8L << 30,
+                             minCycleMillis: Long = 0L
+                           ):
   require(durationSeconds > 0L, "soak duration must be positive")
   require(durationSeconds <= 30L * 24L * 60L * 60L, "soak duration cannot exceed 30 days")
   require(tenants > 0 && tenants <= 1000, "tenant count must be between 1 and 1000")
@@ -41,6 +44,9 @@ final case class SoakConfig(
   require(tlsRotationAfterSeconds >= 0L, "TLS rotation delay cannot be negative")
   require(abortEveryCycles >= 0, "transaction abort interval cannot be negative")
   require(quotaBytesPerSecond > 0L, "quota rate must be positive")
+  require(minimumFreeBytes > 0L, "minimum free space must be positive")
+  require(maxDataBytes > 0L, "data budget must be positive")
+  require(minCycleMillis >= 0L && minCycleMillis <= 60000L, "cycle interval must be between 0 and 60000 ms")
 
 object SoakConfig:
   def parse(arguments: Array[String]): SoakConfig =
@@ -60,11 +66,19 @@ object SoakConfig:
       case "--tls-rotation-after-seconds" :: value :: tail => loop(tail, config.copy(tlsRotationAfterSeconds = value.toLong))
       case "--abort-every-cycles" :: value :: tail => loop(tail, config.copy(abortEveryCycles = value.toInt))
       case "--quota-bytes-per-second" :: value :: tail => loop(tail, config.copy(quotaBytesPerSecond = value.toLong))
+      case "--minimum-free-bytes" :: value :: tail => loop(tail, config.copy(minimumFreeBytes = value.toLong))
+      case "--max-data-bytes" :: value :: tail => loop(tail, config.copy(maxDataBytes = value.toLong))
+      case "--min-cycle-millis" :: value :: tail => loop(tail, config.copy(minCycleMillis = value.toLong))
       case "--data-dir" :: value :: tail => loop(tail, config.copy(dataDirectory = Some(Paths.get(value))))
       case "--no-final-restart" :: tail => loop(tail, config.copy(finalRestart = false))
       case "--keep-data" :: tail => loop(tail, config.copy(keepData = true))
       case option :: _ => throw IllegalArgumentException(s"unknown or incomplete soak option: $option")
-    loop(arguments.toList, SoakConfig())
+
+    val config = loop(arguments.toList, SoakConfig())
+    val resourceOptions = Set("--minimum-free-bytes", "--max-data-bytes", "--min-cycle-millis")
+    require(config.profile == SoakProfile.AuthenticatedCluster || !arguments.exists(resourceOptions),
+      "resource options require --profile authenticated-cluster")
+    config
 
 object SoakTest:
   def main(arguments: Array[String]): Unit =
@@ -169,6 +183,11 @@ object SoakTest:
     "enable.metrics.push" -> "false"
   )
 
+  private def properties(values: (String, String)*): Properties =
+    val result = Properties()
+    values.foreach { case (name, value) => result.put(name, value): Unit }
+    result
+
   private def consumerProperties(bootstrap: String, tenant: String): Properties = properties(
     ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG -> bootstrap,
     ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG -> classOf[ByteArrayDeserializer].getName,
@@ -177,11 +196,6 @@ object SoakTest:
     ConsumerConfig.CLIENT_ID_CONFIG -> tenant,
     "enable.metrics.push" -> "false"
   )
-
-  private def properties(values: (String, String)*): Properties =
-    val result = Properties()
-    values.foreach { case (name, value) => result.put(name, value): Unit }
-    result
 
   private def longBytes(value: Long): Array[Byte] = java.nio.ByteBuffer.allocate(8).putLong(value).array()
 

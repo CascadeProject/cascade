@@ -2,9 +2,10 @@ package cascade.storage
 
 import cascade.TestRecordBatch
 import cascade.protocol.ProtocolException
+import munit.FunSuite
+
 import java.nio.{ByteBuffer, ByteOrder}
 import java.util.zip.CRC32C
-import munit.FunSuite
 
 final class RecordBatchSuite extends FunSuite:
   test("producer sequence metadata wraps after the maximum Kafka sequence") {

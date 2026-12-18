@@ -1,11 +1,13 @@
 package cascade.cluster
 
 import cascade.protocol.{ByteWriter, ProtocolException}
-import java.nio.file.{Files, Path, StandardOpenOption}
-import java.util.zip.CRC32C
 import munit.FunSuite
 
+import java.nio.file.{Files, Path, StandardOpenOption}
+import java.util.zip.CRC32C
+
 final class MetadataDeltaRecoverySuite extends FunSuite:
+
   import MetadataDeltaFixture.*
 
   private def withJournal(test: Path => Unit): Unit =

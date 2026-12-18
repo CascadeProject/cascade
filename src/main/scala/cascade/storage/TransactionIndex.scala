@@ -3,11 +3,11 @@ package cascade.storage
 import scala.collection.mutable.ArrayBuffer
 
 final case class TransactionIndexEntry(
-    firstOffset: Long,
-    lastOffset: Long,
-    producerId: Long,
-    control: Boolean
-)
+                                        firstOffset: Long,
+                                        lastOffset: Long,
+                                        producerId: Long,
+                                        control: Boolean
+                                      )
 
 /** Batch ranges needed for transaction visibility and lifecycle safety checks. */
 final class TransactionIndex:

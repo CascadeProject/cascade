@@ -3,6 +3,7 @@ package cascade.fault
 import cascade.broker.{BrokerConfig, KafkaBroker}
 import cascade.cluster.{ClusterFeature, ClusterNode, PeerCapabilities, PeerClient}
 import cascade.storage.FlushPolicy
+
 import java.net.ServerSocket
 import java.nio.file.Files
 import scala.collection.mutable
@@ -10,23 +11,23 @@ import scala.jdk.CollectionConverters.*
 
 /** Three-or-more broker fixture with deterministic directional peer link control. */
 final class FaultCluster(
-    size: Int,
-    initialVoters: Int = -1,
-    defaultReplicationFactor: Int = 3,
-    minInSyncReplicas: Int = 2,
-    recordCalls: Boolean = true,
-    peerTimeoutMillis: Int = 300,
-    heartbeatMillis: Int = 100,
-    electionTimeoutMillis: Int = 600,
-    journalCompactionBytes: Long = 128L * 1024 * 1024,
-    maxConnectionsPerIp: Int = 1000,
-    resources: cascade.security.ResourceLimits = cascade.security.ResourceLimits(),
-    offsetBatch: cascade.group.OffsetBatchConfig = cascade.group.OffsetBatchConfig(),
-    coordinatorPublication: cascade.coordinator.CoordinatorPublicationConfig = cascade.coordinator.CoordinatorPublicationConfig(),
-    advertisedCapabilities: Option[PeerCapabilities] = None,
-    segmentBytes: Long = 128L * 1024 * 1024,
-    storageLifecycle: cascade.storage.StorageLifecycleConfig = cascade.storage.StorageLifecycleConfig()
-) extends AutoCloseable:
+                          size: Int,
+                          initialVoters: Int = -1,
+                          defaultReplicationFactor: Int = 3,
+                          minInSyncReplicas: Int = 2,
+                          recordCalls: Boolean = true,
+                          peerTimeoutMillis: Int = 300,
+                          heartbeatMillis: Int = 100,
+                          electionTimeoutMillis: Int = 600,
+                          journalCompactionBytes: Long = 128L * 1024 * 1024,
+                          maxConnectionsPerIp: Int = 1000,
+                          resources: cascade.security.ResourceLimits = cascade.security.ResourceLimits(),
+                          offsetBatch: cascade.group.OffsetBatchConfig = cascade.group.OffsetBatchConfig(),
+                          coordinatorPublication: cascade.coordinator.CoordinatorPublicationConfig = cascade.coordinator.CoordinatorPublicationConfig(),
+                          advertisedCapabilities: Option[PeerCapabilities] = None,
+                          segmentBytes: Long = 128L * 1024 * 1024,
+                          storageLifecycle: cascade.storage.StorageLifecycleConfig = cascade.storage.StorageLifecycleConfig()
+                        ) extends AutoCloseable:
   require(size >= 3, "fault cluster requires at least three brokers")
   private val voterCount = if initialVoters < 0 then size else initialVoters
   require(voterCount >= 3 && voterCount <= size, "initial voters must be between three and cluster size")
@@ -88,6 +89,7 @@ final class FaultCluster(
     val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(20L)
     val key = cascade.coordinator.CoordinatorKey.group(group)
     val owner = cascade.cluster.CoordinatorRouting.owner(key.routingKey, nodes.filter(n => eligible(n.id))).get
+
     def converged: Boolean =
       eligible.forall { id =>
         val broker = running(id)
@@ -95,6 +97,7 @@ final class FaultCluster(
           cascade.coordinator.CoordinatorProbe.snapshot(nodes.find(_.id == id).get)._3.unavailableBrokerIds ==
             nodes.map(_.id).toSet.diff(eligible)
       }
+
     var ready = false
     while !ready && System.nanoTime() < deadline do
       ready = try converged catch case _: java.io.IOException => false
@@ -107,16 +110,16 @@ final class FaultCluster(
     running.clear()
     directories.foreach(deleteTree)
 
-  private def freePorts(count: Int): Vector[Int] =
-    val sockets = Vector.fill(count)(ServerSocket(0))
-    try sockets.map(_.getLocalPort)
-    finally sockets.foreach(_.close())
-
   private def deleteTree(root: java.nio.file.Path): Unit =
     if Files.exists(root) then
       val paths = Files.walk(root)
       try paths.iterator().asScala.toVector.sortBy(_.getNameCount).reverse.foreach(Files.deleteIfExists)
       finally paths.close()
+
+  private def freePorts(count: Int): Vector[Int] =
+    val sockets = Vector.fill(count)(ServerSocket(0))
+    try sockets.map(_.getLocalPort)
+    finally sockets.foreach(_.close())
 
 object FaultCluster:
   /** Keeps legacy metadata-publication tests on the format-11 path they are designed to exercise. */

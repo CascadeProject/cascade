@@ -2,21 +2,22 @@ package cascade.backup
 
 import cascade.cluster.ClusterSnapshotPosition
 import cascade.protocol.{ByteCursor, ByteWriter, Errors}
+
 import java.nio.file.{Path, Paths}
 
 private[cascade] final case class LocalSnapshotContent(
-    manifestSha256: String,
-    fileCount: Int,
-    totalBytes: Long,
-    watermarks: Vector[SnapshotWatermark]
-)
+                                                        manifestSha256: String,
+                                                        fileCount: Int,
+                                                        totalBytes: Long,
+                                                        watermarks: Vector[SnapshotWatermark]
+                                                      )
 
 private[cascade] final class ClusterSnapshotParticipant(
-    nodeId: Int,
-    position: () => ClusterSnapshotPosition,
-    barrier: SnapshotRequestBarrier,
-    captureLocal: Path => LocalSnapshotContent
-):
+                                                         nodeId: Int,
+                                                         position: () => ClusterSnapshotPosition,
+                                                         barrier: SnapshotRequestBarrier,
+                                                         captureLocal: Path => LocalSnapshotContent
+                                                       ):
   def handle(apiKey: Short, cursor: ByteCursor): Array[Byte] = apiKey match
     case cascade.cluster.InternalApi.SnapshotPrepare =>
       val request = ClusterSnapshotWireCodec.decodePrepare(cursor)
@@ -39,6 +40,17 @@ private[cascade] final class ClusterSnapshotParticipant(
       case error: Throwable =>
         barrier.release(request.identity.snapshotId)
         throw error
+
+  private def validate(identity: ClusterSnapshotIdentity): ClusterSnapshotPosition =
+    val current = position()
+    require(!current.membership.isJoint, "cluster snapshot requires stable voter membership")
+    require(current.unavailableBrokerIds.isEmpty, "cluster snapshot requires every voter to be available")
+    require(current.membership.contains(nodeId), s"node $nodeId is not a current voter")
+    require(current.controllerId == identity.controllerId, "snapshot controller changed")
+    require(current.controllerTerm == identity.controllerTerm, "snapshot controller term changed")
+    require(current.metadataVersion == identity.metadataVersion, "snapshot metadata version changed")
+    require(current.metadataSha256 == identity.metadataSha256, "snapshot metadata fingerprint changed")
+    current
 
   def capture(request: SnapshotCaptureRequest): NodeSnapshotArtifact =
     validate(request.identity)
@@ -66,14 +78,3 @@ private[cascade] final class ClusterSnapshotParticipant(
 
   def release(snapshotId: java.util.UUID): Unit =
     if barrier.isOwnedBy(snapshotId) then barrier.release(snapshotId)
-
-  private def validate(identity: ClusterSnapshotIdentity): ClusterSnapshotPosition =
-    val current = position()
-    require(!current.membership.isJoint, "cluster snapshot requires stable voter membership")
-    require(current.unavailableBrokerIds.isEmpty, "cluster snapshot requires every voter to be available")
-    require(current.membership.contains(nodeId), s"node $nodeId is not a current voter")
-    require(current.controllerId == identity.controllerId, "snapshot controller changed")
-    require(current.controllerTerm == identity.controllerTerm, "snapshot controller term changed")
-    require(current.metadataVersion == identity.metadataVersion, "snapshot metadata version changed")
-    require(current.metadataSha256 == identity.metadataSha256, "snapshot metadata fingerprint changed")
-    current

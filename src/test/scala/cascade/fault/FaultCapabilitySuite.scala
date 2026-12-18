@@ -9,7 +9,9 @@ final class FaultCapabilitySuite extends FunSuite:
     val faults = NetworkFaultController(2)
     val delegate = new PeerTransport:
       override def call(node: ClusterNode, api: Short, payload: Array[Byte], timeout: Int): ByteCursor = ByteCursor(payload)
+
       override def capabilities(node: ClusterNode, timeout: Int): PeerCapabilities = PeerCapabilities.Current
+
       override def close(): Unit = ()
     val transport = FaultInjectingPeerTransport(1, faults, delegate)
     val node = ClusterNode(2, "localhost", 9092)

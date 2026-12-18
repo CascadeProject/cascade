@@ -26,22 +26,22 @@ object CoordinatorQuorumPhase:
     .getOrElse(throw IllegalArgumentException(s"unknown coordinator quorum phase: $id"))
 
 final case class CoordinatorShardCheckpoint(
-    shard: Int,
-    shardVersion: Long,
-    imageVersion: Long,
-    ownerTerm: Long,
-    payload: Vector[Byte]
-):
+                                             shard: Int,
+                                             shardVersion: Long,
+                                             imageVersion: Long,
+                                             ownerTerm: Long,
+                                             payload: Vector[Byte]
+                                           ):
   require(CoordinatorShard.valid(shard), "invalid checkpoint shard ID")
   require(shardVersion >= 0L && imageVersion >= 0L && ownerTerm >= 0L, "negative coordinator checkpoint version")
 
 final case class CoordinatorQuorumRecord(
-    transactionId: CoordinatorTransactionId,
-    phase: CoordinatorQuorumPhase,
-    delta: Option[CoordinatorDelta],
-    certificate: Option[CoordinatorDecisionCertificate] = None,
-    checkpoint: Option[CoordinatorShardCheckpoint] = None
-):
+                                          transactionId: CoordinatorTransactionId,
+                                          phase: CoordinatorQuorumPhase,
+                                          delta: Option[CoordinatorDelta],
+                                          certificate: Option[CoordinatorDecisionCertificate] = None,
+                                          checkpoint: Option[CoordinatorShardCheckpoint] = None
+                                        ):
   require(
     Set(CoordinatorQuorumPhase.Prepare, CoordinatorQuorumPhase.Recover).contains(phase) == delta.nonEmpty,
     "only prepare and recovery records carry a coordinator delta"
@@ -66,16 +66,16 @@ object CoordinatorQuorumRecord:
     CoordinatorQuorumRecord(transactionId, phase, None)
 
   def commit(
-      transactionId: CoordinatorTransactionId,
-      certificate: CoordinatorDecisionCertificate
-  ): CoordinatorQuorumRecord =
+              transactionId: CoordinatorTransactionId,
+              certificate: CoordinatorDecisionCertificate
+            ): CoordinatorQuorumRecord =
     CoordinatorQuorumRecord(transactionId, CoordinatorQuorumPhase.Commit, None, Some(certificate))
 
   def recover(
-      transactionId: CoordinatorTransactionId,
-      delta: CoordinatorDelta,
-      certificate: CoordinatorDecisionCertificate
-  ): CoordinatorQuorumRecord =
+               transactionId: CoordinatorTransactionId,
+               delta: CoordinatorDelta,
+               certificate: CoordinatorDecisionCertificate
+             ): CoordinatorQuorumRecord =
     CoordinatorQuorumRecord(transactionId, CoordinatorQuorumPhase.Recover, Some(delta), Some(certificate))
 
   def checkpoint(value: CoordinatorShardCheckpoint): CoordinatorQuorumRecord =

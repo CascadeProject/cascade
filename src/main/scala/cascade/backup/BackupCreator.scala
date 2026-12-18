@@ -1,6 +1,7 @@
 package cascade.backup
 
 import cascade.broker.ShutdownMarker
+
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets
@@ -13,8 +14,6 @@ import java.util.UUID
 import scala.jdk.CollectionConverters.*
 
 object BackupCreator:
-  private final case class SourceFile(path: Path, relativePath: String, length: Long, modified: FileTime)
-
   def create(sourceDirectory: Path, targetDirectory: Path, clock: () => Instant = () => Instant.now()): BackupManifest =
     createConsistent(sourceDirectory, targetDirectory, requireCleanShutdown = true, clock)
 
@@ -23,11 +22,11 @@ object BackupCreator:
     createConsistent(sourceDirectory, targetDirectory, requireCleanShutdown = false, clock)
 
   private def createConsistent(
-      sourceDirectory: Path,
-      targetDirectory: Path,
-      requireCleanShutdown: Boolean,
-      clock: () => Instant
-  ): BackupManifest =
+                                sourceDirectory: Path,
+                                targetDirectory: Path,
+                                requireCleanShutdown: Boolean,
+                                clock: () => Instant
+                              ): BackupManifest =
     val source = sourceDirectory.toAbsolutePath.normalize()
     val target = targetDirectory.toAbsolutePath.normalize()
     require(Files.isDirectory(source), s"backup source is not a directory: $source")
@@ -93,3 +92,5 @@ object BackupCreator:
       val paths = Files.walk(staging)
       try paths.iterator().asScala.toVector.sortBy(_.getNameCount).reverse.foreach(path => Files.deleteIfExists(path): Unit)
       finally paths.close()
+
+  private final case class SourceFile(path: Path, relativePath: String, length: Long, modified: FileTime)

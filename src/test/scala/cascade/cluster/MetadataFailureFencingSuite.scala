@@ -3,8 +3,9 @@ package cascade.cluster
 import cascade.coordinator.CoordinatorProbe
 import cascade.fault.FaultCluster
 import cascade.protocol.Errors
-import java.nio.file.Files
 import munit.FunSuite
+
+import java.nio.file.Files
 
 final class MetadataFailureFencingSuite extends FunSuite:
   test("a real broker fences coordinator service after checkpoint publication fails") {

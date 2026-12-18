@@ -5,15 +5,16 @@ import cascade.coordinator.CoordinatorKey
 /** Coordinator ownership policy independent of mutable controller orchestration. */
 object CoordinatorRouter:
   def owner(
-      key: CoordinatorKey,
-      clusterEnabled: Boolean,
-      localNode: ClusterNode,
-      controller: Option[ClusterNode],
-      membership: QuorumMembership,
-      unavailableBrokerIds: Set[Int],
-      features: Map[String, Short]
-  ): Option[ClusterNode] =
+             key: CoordinatorKey,
+             clusterEnabled: Boolean,
+             localNode: ClusterNode,
+             controller: Option[ClusterNode],
+             membership: QuorumMembership,
+             unavailableBrokerIds: Set[Int],
+             features: Map[String, Short]
+           ): Option[ClusterNode] =
     def enabled(feature: String): Boolean = features.getOrElse(feature, 0.toShort) >= 1
+
     if !clusterEnabled then Some(localNode)
     else if !enabled(ClusterFeature.CoordinatorSharding) || !enabled(ClusterFeature.CoordinatorFailover) then controller
     else

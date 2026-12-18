@@ -3,7 +3,7 @@ kind: NetworkPolicy
 metadata:
   name: cascade-default-deny
 spec:
-  podSelector: {}
+  podSelector: { }
   policyTypes:
     - Ingress
     - Egress

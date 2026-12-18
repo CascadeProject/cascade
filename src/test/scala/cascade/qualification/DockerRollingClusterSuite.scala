@@ -1,7 +1,8 @@
 package cascade.qualification
 
-import java.time.Duration
 import munit.FunSuite
+
+import java.time.Duration
 
 final class DockerRollingClusterSuite extends FunSuite:
   private val topology = DockerRollingTopology.forRun("abcdef012345", Vector(19092, 19093, 19094))

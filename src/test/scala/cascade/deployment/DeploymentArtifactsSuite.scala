@@ -1,7 +1,8 @@
 package cascade.deployment
 
-import java.nio.file.{Files, Paths}
 import munit.FunSuite
+
+import java.nio.file.{Files, Paths}
 
 final class DeploymentArtifactsSuite extends FunSuite:
   private val releaseVersion = read("VERSION").trim
@@ -89,19 +90,45 @@ final class DeploymentArtifactsSuite extends FunSuite:
     assertEquals(occurrences(deployment, "allowPrivilegeEscalation: false"), 3)
     assertEquals(occurrences(deployment, "automountServiceAccountToken: false"), 3)
     assertEquals(occurrences(deployment, "seccompProfile:"), 3)
-    assertEquals(occurrences(deployment, "drop: [ALL]"), 3)
+    val brokers = deployment.split("(?m)^---\\s*$").filter(_.contains("kind: StatefulSet"))
+    assertEquals(brokers.length, 3)
+    brokers.foreach { broker =>
+      val drops = broker.linesIterator.map(_.trim).filter(_.startsWith("drop:")).toList
+      assertEquals(drops.size, 1)
+      assert(drops.head.matches("""drop:\s*\[\s*ALL\s*\]"""), drops.head)
+    }
+  }
+
+  test("only trusted builds use the scan token and verification never uses the publishing token") {
+    val workflow = read(".github/workflows/container.yml")
+    val verify = workflow.take(workflow.indexOf("  publish:"))
+    val steps = verify.split("(?m)^      - name: ")
+    val login = steps.find(_.contains("uses: docker/login-action@")).get
+    assert(!workflow.contains("pull_request_target"))
+    assert(login.contains("github.repository == 'CascadeProject/cascade'"))
+    assert(login.contains("github.event_name == 'pull_request'"))
+    assert(login.contains("github.event.pull_request.head.repo.full_name == github.repository"))
+    assert(login.contains("github.base_ref == 'main'"))
+    assert(login.contains("""contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)"""))
+    assert(login.contains("github.event.pull_request.user.login != 'dependabot[bot]'"))
+    assert(login.contains("github.actor != 'dependabot[bot]'"))
+    assert(login.contains("github.event_name != 'pull_request'"))
+    assert(login.contains("password: ${{ secrets.DOCKER_SCOUT_TOKEN }}"))
+    assert(!verify.contains("DOCKERHUB_TOKEN"))
+    val scan = steps.find(_.contains("node scripts/qualify-image-security.mjs")).get
+    assert(steps.indexOf(login) < steps.indexOf(scan))
+    assert(!scan.contains("if:"))
   }
 
   test("container publication reuses an attested image and requires a blocking security gate") {
     val workflow = read(".github/workflows/container.yml")
     val gate = read("scripts/qualify-image-security.mjs")
     val verify = workflow.take(workflow.indexOf("  publish:"))
-    val login = verify.indexOf("uses: docker/login-action@")
-    assert(login > 0 && login < verify.indexOf("node scripts/qualify-image-security.mjs"))
-    assert(verify.contains("github.event_name != 'pull_request'"))
     assert(!verify.contains("continue-on-error"))
     val publish = workflow.substring(workflow.indexOf("  publish:"))
     assert(publish.contains("needs: verify"))
+    assert(publish.contains("password: ${{ secrets.DOCKERHUB_TOKEN }}"))
+    assert(publish.contains("github.event_name != 'pull_request'"))
     assert(publish.contains("docker load --input artifacts/qualified-container/image.tar"))
     assert(publish.indexOf("node scripts/qualify-image-security.mjs") < publish.indexOf("docker push"))
     assert(!publish.contains("docker build "))

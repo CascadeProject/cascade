@@ -5,10 +5,10 @@ import cascade.protocol.{ByteCursor, ByteWriter, ProtocolException}
 final case class CoordinatorDecisionQuery(transactionId: CoordinatorTransactionId)
 
 final case class CoordinatorDecisionQueryResult(
-    errorCode: Short,
-    status: CoordinatorTransactionStatus,
-    certificate: Option[CoordinatorDecisionCertificate]
-):
+                                                 errorCode: Short,
+                                                 status: CoordinatorTransactionStatus,
+                                                 certificate: Option[CoordinatorDecisionCertificate]
+                                               ):
   require(
     (status == CoordinatorTransactionStatus.Committed || status == CoordinatorTransactionStatus.Finalized) || certificate.isEmpty,
     "only committed coordinator states carry a certificate"

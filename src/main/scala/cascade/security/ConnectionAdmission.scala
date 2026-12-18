@@ -23,14 +23,15 @@ final class ConnectionAdmission(maxConnections: Int, maxConnectionsPerIp: Int):
       Some(ConnectionLease(() => release(ipAddress)))
   }
 
-  def snapshot: ConnectionAdmissionSnapshot = synchronized(ConnectionAdmissionSnapshot(active, rejected, byIp))
-
   private def release(ipAddress: String): Unit = synchronized {
     val remaining = byIp.getOrElse(ipAddress, 1) - 1
     if remaining <= 0 then byIp -= ipAddress else byIp = byIp.updated(ipAddress, remaining)
     active = math.max(0, active - 1)
   }
 
-final class ConnectionLease private[security] (release: () => Unit) extends AutoCloseable:
+  def snapshot: ConnectionAdmissionSnapshot = synchronized(ConnectionAdmissionSnapshot(active, rejected, byIp))
+
+final class ConnectionLease private[security](release: () => Unit) extends AutoCloseable:
   private val closed = AtomicBoolean(false)
+
   override def close(): Unit = if closed.compareAndSet(false, true) then release()

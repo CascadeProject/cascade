@@ -1,15 +1,16 @@
 package cascade.e2e
 
 import cascade.security.*
+import org.apache.kafka.clients.admin.Admin
+import org.apache.kafka.common.errors.SaslAuthenticationException
+
 import java.net.ServerSocket
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermissions
 import java.time.Duration
-import java.util.{Properties, UUID}
 import java.util.concurrent.{ExecutionException, TimeUnit}
+import java.util.{Properties, UUID}
 import javax.net.ssl.SSLSocket
-import org.apache.kafka.clients.admin.Admin
-import org.apache.kafka.common.errors.SaslAuthenticationException
 import scala.jdk.CollectionConverters.*
 
 /** Kafka clients run on the host JDK; only the actual image runs the broker. */
@@ -24,20 +25,23 @@ object ExternalSecureImageQualification:
     val port = socket.getLocalPort
     socket.close()
     var sequence = 0
+
     def docker(args: String*): String =
       sequence += 1
       val output = directory.resolve(s"command-$sequence.log")
-      val process = ProcessBuilder((Vector("docker") ++ args)*).redirectErrorStream(true).redirectOutput(output.toFile).start()
+      val process = ProcessBuilder((Vector("docker") ++ args) *).redirectErrorStream(true).redirectOutput(output.toFile).start()
       if !process.waitFor(150, TimeUnit.SECONDS) then
         process.destroyForcibly()
         throw IllegalStateException(s"Docker command timed out: ${args.head}")
       val result = Files.readString(output)
       require(process.exitValue() == 0, s"Docker ${args.head} failed: $result")
       result.trim
+
     def ready(): Unit =
       val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60)
       while System.nanoTime() < deadline && docker("inspect", "--format", "{{.State.Health.Status}}", name) != "healthy" do Thread.sleep(500)
       require(docker("inspect", "--format", "{{.State.Health.Status}}", name) == "healthy", "secure image failed readiness")
+
     try
       val store = SecurityTestSupport.createKeyStore(keys)
       Files.writeString(keys.resolve("password"), SecurityTestSupport.StorePassword)
@@ -75,6 +79,7 @@ object ExternalSecureImageQualification:
           connection.startHandshake()
           require(connection.getSession.getProtocol == protocol, "unexpected TLS protocol")
         finally connection.close()
+
       def properties(mechanism: String, password: String): Properties =
         val result = Properties()
         result.setProperty("bootstrap.servers", s"127.0.0.1:$port")
@@ -88,6 +93,7 @@ object ExternalSecureImageQualification:
         result.setProperty("default.api.timeout.ms", "5000")
         result.setProperty("request.timeout.ms", "3000")
         result
+
       val mechanisms = Vector("PLAIN", "SCRAM-SHA-256", "SCRAM-SHA-512")
       mechanisms.foreach { mechanism =>
         val valid = properties(mechanism, "disposable-image-qualification-password")
@@ -109,7 +115,11 @@ object ExternalSecureImageQualification:
       println(s"EXTERNAL_IMAGE_SECURITY_RESULT passed image=${arguments(0)} tls=1.2,1.3 mechanisms=3 records_each=25 denied_credentials=3 restart_records=75")
     finally
       val owned = docker("container", "ls", "--all", "--quiet", "--filter", s"name=^/$name$$")
-      if owned.nonEmpty then { docker("rm", "--force", name): Unit }
+      if owned.nonEmpty then {
+        docker("rm", "--force", name): Unit
+      }
       val ownedVolume = docker("volume", "ls", "--quiet", "--filter", s"name=^$volume$$")
-      if ownedVolume.nonEmpty then { docker("volume", "rm", volume): Unit }
+      if ownedVolume.nonEmpty then {
+        docker("volume", "rm", volume): Unit
+      }
       SecurityTestSupport.deleteTree(directory)

@@ -14,10 +14,10 @@ final case class CapacityAlert(code: String, current: Long, threshold: Long, uni
 
 object CapacityAlerts:
   def evaluate(
-      snapshot: BrokerMetricsSnapshot,
-      limits: CapacityLimits,
-      config: CapacityAlertConfig
-  ): Vector[CapacityAlert] =
+                snapshot: BrokerMetricsSnapshot,
+                limits: CapacityLimits,
+                config: CapacityAlertConfig
+              ): Vector[CapacityAlert] =
     val connectionThreshold = utilizationThreshold(limits.maxConnections, config.connectionUtilization)
     val requestThreshold = utilizationThreshold(limits.maxInFlightRequests, config.inFlightUtilization)
     Vector(

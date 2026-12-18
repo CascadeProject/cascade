@@ -6,8 +6,8 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.StandardOpenOption.{TRUNCATE_EXISTING, WRITE}
 import java.nio.file.{Files, Path}
 import java.util.concurrent.atomic.{AtomicBoolean, AtomicReference}
-import java.util.concurrent.{ConcurrentHashMap, Executors, ScheduledExecutorService, TimeUnit}
 import java.util.concurrent.locks.ReentrantReadWriteLock
+import java.util.concurrent.{ConcurrentHashMap, Executors, ScheduledExecutorService, TimeUnit}
 import scala.jdk.CollectionConverters.*
 
 final case class TopicPartition(topic: String, partition: Int)
@@ -16,15 +16,15 @@ enum CreateTopicResult:
   case Created, AlreadyExists, InvalidName, InvalidPartitions
 
 final class TopicRegistry(
-    dataDirectory: Path,
-    maxSegmentBytes: Long,
-    flushPolicy: FlushPolicy = FlushPolicy.Periodic,
-    flushIntervalMillis: Long = 1000L,
-    flushBytes: Long = 64L * 1024 * 1024,
-    lifecycleConfig: StorageLifecycleConfig = StorageLifecycleConfig(),
-    backgroundError: (String, Throwable) => Unit = (event, error) =>
-      System.err.println(s"Cascade $event: ${error.getMessage}")
-) extends AutoCloseable:
+                           dataDirectory: Path,
+                           maxSegmentBytes: Long,
+                           flushPolicy: FlushPolicy = FlushPolicy.Periodic,
+                           flushIntervalMillis: Long = 1000L,
+                           flushBytes: Long = 64L * 1024 * 1024,
+                           lifecycleConfig: StorageLifecycleConfig = StorageLifecycleConfig(),
+                           backgroundError: (String, Throwable) => Unit = (event, error) =>
+                             System.err.println(s"Cascade $event: ${error.getMessage}")
+                         ) extends AutoCloseable:
   require(flushIntervalMillis > 0, "flush interval must be positive")
   require(flushBytes > 0, "flush bytes must be positive")
 
@@ -57,12 +57,12 @@ final class TopicRegistry(
     ensureHealthy()
     topics.keySet().asScala.toVector.sorted
 
+  def partition(topic: String, index: Int): Option[PartitionLog] =
+    partitions(topic).flatMap(_.lift(index))
+
   def partitions(topic: String): Option[Vector[PartitionLog]] =
     ensureHealthy()
     Option(topics.get(topic))
-
-  def partition(topic: String, index: Int): Option[PartitionLog] =
-    partitions(topic).flatMap(_.lift(index))
 
   def effectiveLifecyclePolicy(topic: String): Option[TopicLifecyclePolicy] =
     Option.when(topics.containsKey(topic)) {
@@ -70,12 +70,6 @@ final class TopicRegistry(
     }
 
   def configuredLifecyclePolicy(topic: String): Option[TopicLifecyclePolicy] = Option(topicPolicies.get(topic))
-
-  private[cascade] def installTransactionRetentionFloor(provider: (String, Int, Long) => Long): Unit =
-    transactionRetentionFloor = provider
-
-  private[cascade] def installCleanupCoordinator(coordinator: PartitionCleanupCoordinator): Unit =
-    cleanupCoordinator = coordinator
 
   def configureLifecycle(topic: String, policy: TopicLifecyclePolicy): Either[String, Unit] = synchronized {
     ensureHealthy()
@@ -96,7 +90,38 @@ final class TopicRegistry(
         catch case error: Throwable => Left(Option(error.getMessage).getOrElse(error.getClass.getSimpleName))
   }
 
+  private def persistTopicPolicies(policies: Map[String, TopicLifecyclePolicy]): Unit =
+    val parent = policyPath.getParent
+    Files.createDirectories(parent)
+    val temporary = Files.createTempFile(parent, policyPath.getFileName.toString + ".", ".tmp")
+    try
+      val content = policies.toVector.sortBy(_._1).map { case (topic, policy) =>
+        s"$topic ${cleanupPolicyName(policy.cleanupPolicy)} ${policy.retentionMillis} ${policy.retentionBytes}"
+      }.mkString("", System.lineSeparator(), System.lineSeparator())
+      val channel = FileChannel.open(temporary, WRITE, TRUNCATE_EXISTING)
+      try
+        val bytes = ByteBuffer.wrap(content.getBytes(StandardCharsets.UTF_8))
+        while bytes.hasRemaining do channel.write(bytes): Unit
+        channel.force(true)
+      finally channel.close()
+      AtomicFileLifecycle.replace(temporary, policyPath)
+    finally Files.deleteIfExists(temporary): Unit
+
+  private def cleanupPolicyName(policy: CleanupPolicy): String = policy match
+    case CleanupPolicy.Delete => "delete"
+    case CleanupPolicy.Compact => "compact"
+    case CleanupPolicy.CompactDelete => "compact,delete"
+
   def validateTopicName(name: String): Boolean = validTopicName(name)
+
+  def getOrCreate(name: String, partitionCount: Int = 1): Option[Vector[PartitionLog]] = synchronized {
+    ensureHealthy()
+    Option(topics.get(name)).orElse {
+      createTopic(name, partitionCount) match
+        case CreateTopicResult.Created | CreateTopicResult.AlreadyExists => Option(topics.get(name))
+        case _ => None
+    }
+  }
 
   def createTopic(name: String, partitionCount: Int): CreateTopicResult = synchronized {
     ensureHealthy()
@@ -109,14 +134,49 @@ final class TopicRegistry(
       CreateTopicResult.Created
   }
 
-  def getOrCreate(name: String, partitionCount: Int = 1): Option[Vector[PartitionLog]] = synchronized {
-    ensureHealthy()
-    Option(topics.get(name)).orElse {
-      createTopic(name, partitionCount) match
-        case CreateTopicResult.Created | CreateTopicResult.AlreadyExists => Option(topics.get(name))
-        case _                                                          => None
+  private def openPartition(topic: String, partition: Int): PartitionLog =
+    PartitionLog(
+      dataDirectory.resolve(topic).resolve(s"partition-$partition"),
+      maxSegmentBytes,
+      flushPolicy,
+      flushIntervalMillis,
+      flushBytes,
+      requestFlush,
+      Option(topicPolicies.get(topic)).map(_.applyTo(lifecycleConfig)).getOrElse(lifecycleConfig)
+    )
+
+  private def requestFlush(): Unit =
+    flusher.foreach { executor =>
+      if !closed.get() && flushQueued.compareAndSet(false, true) then
+        try executor.execute(() => flushDueLogs()): Unit
+        catch
+          case _: java.util.concurrent.RejectedExecutionException => flushQueued.set(false)
     }
-  }
+
+  private def flushDueLogs(): Unit =
+    flushQueued.set(false)
+    val lock = snapshotBarrier.readLock()
+    lock.lock()
+    try
+      val now = System.nanoTime()
+      topics.values().asScala.foreach { logs =>
+        logs.foreach { log =>
+          try log.flushIfNeeded(now)
+          catch
+            case error: Throwable =>
+              backgroundFailure.compareAndSet(null, error): Unit
+              backgroundError("log_flush_error", error)
+        }
+      }
+    finally lock.unlock()
+
+  private def validTopicName(name: String): Boolean =
+    name.nonEmpty && name.length <= 249 && name != "." && name != ".." &&
+      name.forall(character => character.isLetterOrDigit || character == '.' || character == '_' || character == '-')
+
+  private def ensureHealthy(): Unit =
+    val failure = backgroundFailure.get()
+    if failure != null then throw IllegalStateException("background log flushing failed", failure)
 
   override def close(): Unit =
     if closed.compareAndSet(false, true) then
@@ -160,6 +220,12 @@ final class TopicRegistry(
       callback(watermarks)
     finally lock.unlock()
 
+  private[cascade] def installTransactionRetentionFloor(provider: (String, Int, Long) => Long): Unit =
+    transactionRetentionFloor = provider
+
+  private[cascade] def installCleanupCoordinator(coordinator: PartitionCleanupCoordinator): Unit =
+    cleanupCoordinator = coordinator
+
   private def discoverTopics(): Unit =
     val directories = Files.list(dataDirectory)
     try
@@ -173,7 +239,7 @@ final class TopicRegistry(
               .flatMap { path =>
                 path.getFileName.toString match
                   case PartitionDirectory(index) => Some(index.toInt)
-                  case _                         => None
+                  case _ => None
               }
               .toVector
               .sorted
@@ -182,17 +248,6 @@ final class TopicRegistry(
           finally partitions.close()
       }
     finally directories.close()
-
-  private def openPartition(topic: String, partition: Int): PartitionLog =
-    PartitionLog(
-      dataDirectory.resolve(topic).resolve(s"partition-$partition"),
-      maxSegmentBytes,
-      flushPolicy,
-      flushIntervalMillis,
-      flushBytes,
-      requestFlush,
-      Option(topicPolicies.get(topic)).map(_.applyTo(lifecycleConfig)).getOrElse(lifecycleConfig)
-    )
 
   private def loadTopicPolicies(): Unit =
     if Files.exists(policyPath) then
@@ -207,28 +262,6 @@ final class TopicRegistry(
       }.toVector
       if parsed.map(_._1).distinct.size != parsed.size then throw IllegalArgumentException("duplicate topic lifecycle policy")
       parsed.foreach { case (topic, policy) => topicPolicies.put(topic, policy): Unit }
-
-  private def persistTopicPolicies(policies: Map[String, TopicLifecyclePolicy]): Unit =
-    val parent = policyPath.getParent
-    Files.createDirectories(parent)
-    val temporary = Files.createTempFile(parent, policyPath.getFileName.toString + ".", ".tmp")
-    try
-      val content = policies.toVector.sortBy(_._1).map { case (topic, policy) =>
-        s"$topic ${cleanupPolicyName(policy.cleanupPolicy)} ${policy.retentionMillis} ${policy.retentionBytes}"
-      }.mkString("", System.lineSeparator(), System.lineSeparator())
-      val channel = FileChannel.open(temporary, WRITE, TRUNCATE_EXISTING)
-      try
-        val bytes = ByteBuffer.wrap(content.getBytes(StandardCharsets.UTF_8))
-        while bytes.hasRemaining do channel.write(bytes): Unit
-        channel.force(true)
-      finally channel.close()
-      AtomicFileLifecycle.replace(temporary, policyPath)
-    finally Files.deleteIfExists(temporary): Unit
-
-  private def cleanupPolicyName(policy: CleanupPolicy): String = policy match
-    case CleanupPolicy.Delete        => "delete"
-    case CleanupPolicy.Compact       => "compact"
-    case CleanupPolicy.CompactDelete => "compact,delete"
 
   private def startPeriodicFlusher(): Unit =
     flusher.foreach { executor =>
@@ -271,36 +304,3 @@ final class TopicRegistry(
         }
       }
     finally lock.unlock()
-
-  private def requestFlush(): Unit =
-    flusher.foreach { executor =>
-      if !closed.get() && flushQueued.compareAndSet(false, true) then
-        try executor.execute(() => flushDueLogs()): Unit
-        catch
-          case _: java.util.concurrent.RejectedExecutionException => flushQueued.set(false)
-    }
-
-  private def flushDueLogs(): Unit =
-    flushQueued.set(false)
-    val lock = snapshotBarrier.readLock()
-    lock.lock()
-    try
-      val now = System.nanoTime()
-      topics.values().asScala.foreach { logs =>
-        logs.foreach { log =>
-          try log.flushIfNeeded(now)
-          catch
-            case error: Throwable =>
-              backgroundFailure.compareAndSet(null, error): Unit
-              backgroundError("log_flush_error", error)
-        }
-      }
-    finally lock.unlock()
-
-  private def ensureHealthy(): Unit =
-    val failure = backgroundFailure.get()
-    if failure != null then throw IllegalStateException("background log flushing failed", failure)
-
-  private def validTopicName(name: String): Boolean =
-    name.nonEmpty && name.length <= 249 && name != "." && name != ".." &&
-      name.forall(character => character.isLetterOrDigit || character == '.' || character == '_' || character == '-')

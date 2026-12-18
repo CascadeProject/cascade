@@ -1,10 +1,10 @@
 package cascade.coordinator
 
 import cascade.cluster.CoordinatorMetadata
-import cascade.group.{CommittedOffset, GroupCodec, GroupImage, GroupOffsetKey, GroupShardCodec, OffsetCommitValue}
-import java.util.concurrent.{CountDownLatch, TimeUnit}
-import java.util.concurrent.CopyOnWriteArrayList
+import cascade.group.*
 import munit.FunSuite
+
+import java.util.concurrent.{CopyOnWriteArrayList, CountDownLatch, TimeUnit}
 import scala.jdk.CollectionConverters.*
 
 final class CoordinatorImageInstallerSuite extends FunSuite:

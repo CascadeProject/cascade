@@ -9,6 +9,13 @@ object CoordinatorDecisionCertificateCodec:
     writeVoters(writer, certificate.nextVoters)
     writer.writeArray(certificate.acknowledgedNodeIds)(nodeId => writer.writeInt(nodeId): Unit)
 
+  private def writeVoters(writer: ByteWriter, voters: Vector[CoordinatorCertificateVoter]): Unit =
+    writer.writeArray(voters) { voter =>
+      writer.writeInt(voter.nodeId)
+        .writeLong(voter.directoryId.mostSignificantBits)
+        .writeLong(voter.directoryId.leastSignificantBits): Unit
+    }
+
   def read(cursor: ByteCursor): CoordinatorDecisionCertificate =
     try
       CoordinatorDecisionCertificate(
@@ -17,13 +24,6 @@ object CoordinatorDecisionCertificateCodec:
         cursor.readArray(cursor.readInt()).sorted
       )
     catch case exception: IllegalArgumentException => throw ProtocolException(exception.getMessage)
-
-  private def writeVoters(writer: ByteWriter, voters: Vector[CoordinatorCertificateVoter]): Unit =
-    writer.writeArray(voters) { voter =>
-      writer.writeInt(voter.nodeId)
-        .writeLong(voter.directoryId.mostSignificantBits)
-        .writeLong(voter.directoryId.leastSignificantBits): Unit
-    }
 
   private def readVoters(cursor: ByteCursor): Vector[CoordinatorCertificateVoter] =
     cursor.readArray {

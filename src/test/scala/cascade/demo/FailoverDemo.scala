@@ -1,25 +1,26 @@
 package cascade.demo
 
+import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, NewTopic}
+import org.apache.kafka.clients.consumer.{ConsumerConfig, KafkaConsumer}
+import org.apache.kafka.clients.producer.{KafkaProducer, ProducerConfig, ProducerRecord}
+import org.apache.kafka.common.TopicPartition
+import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer}
+
 import java.nio.ByteBuffer
 import java.nio.file.{Files, Path}
 import java.time.Duration
 import java.util.Properties
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
-import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, NewTopic}
-import org.apache.kafka.clients.consumer.{ConsumerConfig, KafkaConsumer}
-import org.apache.kafka.clients.producer.{KafkaProducer, ProducerConfig, ProducerRecord}
-import org.apache.kafka.common.TopicPartition
-import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer}
 import scala.jdk.CollectionConverters.*
 
 final case class FailoverDemoConfig(
-    bootstrapServers: String = "127.0.0.1:19092,127.0.0.1:19093,127.0.0.1:19094",
-    composeProject: String = "cascade-failover-demo",
-    topic: String = "cascade-failover-demo",
-    records: Int = 100_000,
-    output: Option[Path] = None
-):
+                                     bootstrapServers: String = "127.0.0.1:19092,127.0.0.1:19093,127.0.0.1:19094",
+                                     composeProject: String = "cascade-failover-demo",
+                                     topic: String = "cascade-failover-demo",
+                                     records: Int = 100_000,
+                                     output: Option[Path] = None
+                                   ):
   require(records >= 2, "the failover demo needs at least two records")
 
 object FailoverDemoConfig:
@@ -33,18 +34,19 @@ object FailoverDemoConfig:
       case "--records" :: value :: tail => loop(tail, config.copy(records = value.toInt))
       case "--output" :: value :: tail => loop(tail, config.copy(output = Some(Path.of(value))))
       case option :: _ => throw IllegalArgumentException(s"unknown or incomplete option: $option")
+
     loop(arguments.toList, FailoverDemoConfig())
 
 final case class FailoverDemoResult(
-    oldLeader: Int,
-    newLeader: Int,
-    produced: Int,
-    consumed: Int,
-    lost: Int,
-    unexpectedDuplicates: Int,
-    failoverMillis: Long,
-    elapsedMillis: Long
-):
+                                     oldLeader: Int,
+                                     newLeader: Int,
+                                     produced: Int,
+                                     consumed: Int,
+                                     lost: Int,
+                                     unexpectedDuplicates: Int,
+                                     failoverMillis: Long,
+                                     elapsedMillis: Long
+                                   ):
   def json: String =
     s"""{"old_leader":$oldLeader,"new_leader":$newLeader,"produced":$produced,"consumed":$consumed,"lost":$lost,"unexpected_duplicates":$unexpectedDuplicates,"failover_ms":$failoverMillis,"elapsed_ms":$elapsedMillis}"""
 
@@ -113,14 +115,14 @@ object FailoverDemo:
       admin.close(Duration.ofSeconds(5))
 
   private def sendRange(
-      producer: KafkaProducer[Array[Byte], Array[Byte]],
-      topic: String,
-      start: Int,
-      end: Int,
-      acknowledged: AtomicLong,
-      firstFailure: AtomicReference[Throwable],
-      firstPostFailoverAck: Option[AtomicLong]
-  ): Unit =
+                         producer: KafkaProducer[Array[Byte], Array[Byte]],
+                         topic: String,
+                         start: Int,
+                         end: Int,
+                         acknowledged: AtomicLong,
+                         firstFailure: AtomicReference[Throwable],
+                         firstPostFailoverAck: Option[AtomicLong]
+                       ): Unit =
     var index = start
     while index < end do
       val value = ByteBuffer.allocate(java.lang.Long.BYTES).putLong(index.toLong).array()
@@ -156,6 +158,16 @@ object FailoverDemo:
       (unique, duplicates)
     finally consumer.close()
 
+  private def consumerProperties(bootstrap: String): Properties =
+    val properties = Properties()
+    properties.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap)
+    properties.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, classOf[ByteArrayDeserializer].getName)
+    properties.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, classOf[ByteArrayDeserializer].getName)
+    properties.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "false")
+    properties.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest")
+    properties.put(ConsumerConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, "30000")
+    properties
+
   private def awaitLeader(admin: Admin, topic: String, excluded: Option[Int]): Int =
     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
     var last = -1
@@ -183,7 +195,7 @@ object FailoverDemo:
     runCommand("docker", "kill", name)
 
   private def runCommand(command: String*): Unit =
-    val process = ProcessBuilder(command*).inheritIO().start()
+    val process = ProcessBuilder(command *).inheritIO().start()
     if !process.waitFor(30, TimeUnit.SECONDS) then
       process.destroyForcibly(): Unit
       throw IllegalStateException(s"command timed out: ${command.mkString(" ")}")
@@ -212,14 +224,4 @@ object FailoverDemo:
     properties.put(ProducerConfig.MAX_IN_FLIGHT_REQUESTS_PER_CONNECTION, "5")
     properties.put(ProducerConfig.LINGER_MS_CONFIG, "5")
     properties.put(ProducerConfig.BATCH_SIZE_CONFIG, (128 * 1024).toString)
-    properties
-
-  private def consumerProperties(bootstrap: String): Properties =
-    val properties = Properties()
-    properties.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrap)
-    properties.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, classOf[ByteArrayDeserializer].getName)
-    properties.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, classOf[ByteArrayDeserializer].getName)
-    properties.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, "false")
-    properties.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest")
-    properties.put(ConsumerConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, "30000")
     properties

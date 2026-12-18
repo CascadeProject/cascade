@@ -1,10 +1,10 @@
 package cascade.storage
 
 import cascade.protocol.ProtocolException
+
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
-import java.nio.file.StandardOpenOption
-import java.nio.file.{Files, Path}
+import java.nio.file.{Files, Path, StandardOpenOption}
 import java.util.zip.CRC32C
 
 /** CRC32C-protected, atomically replaced replicated-cleanup state for one partition. */
@@ -51,6 +51,19 @@ private[storage] final class PartitionCleanupCheckpoint(path: Path):
     current
   }
 
+  private def encodeDecision(buffer: ByteBuffer, value: Option[PartitionCleanupDecision]): Unit =
+    value match
+      case Some(decision) =>
+        buffer.putInt(1)
+        buffer.putInt(decision.leaderEpoch)
+        buffer.putLong(decision.generation)
+        buffer.putLong(decision.plan.deleteBeforeOffset)
+        buffer.putLong(decision.plan.compactBeforeOffset)
+        buffer.putLong(decision.plan.tombstoneCutoffMillis): Unit
+      case None =>
+        buffer.putInt(0)
+        (0 until (DecisionBytes - Integer.BYTES)).foreach(_ => buffer.put(0.toByte))
+
   private def load(): PartitionCleanupState =
     if !Files.exists(path) then PartitionCleanupState.Empty
     else
@@ -72,19 +85,6 @@ private[storage] final class PartitionCleanupCheckpoint(path: Path):
         decodeDecision(buffer),
         decodeDecision(buffer)
       )
-
-  private def encodeDecision(buffer: ByteBuffer, value: Option[PartitionCleanupDecision]): Unit =
-    value match
-      case Some(decision) =>
-        buffer.putInt(1)
-        buffer.putInt(decision.leaderEpoch)
-        buffer.putLong(decision.generation)
-        buffer.putLong(decision.plan.deleteBeforeOffset)
-        buffer.putLong(decision.plan.compactBeforeOffset)
-        buffer.putLong(decision.plan.tombstoneCutoffMillis): Unit
-      case None =>
-        buffer.putInt(0)
-        (0 until (DecisionBytes - Integer.BYTES)).foreach(_ => buffer.put(0.toByte))
 
   private def decodeDecision(buffer: ByteBuffer): Option[PartitionCleanupDecision] =
     buffer.getInt() match

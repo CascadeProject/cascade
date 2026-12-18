@@ -1,7 +1,7 @@
 package cascade.coordinator
 
-import cascade.group.{GroupImage, GroupSnapshotCache}
 import cascade.delivery.{DeliveryImage, DeliverySnapshotCache}
+import cascade.group.{GroupImage, GroupSnapshotCache}
 
 /** Encodes immutable service images without holding either service mutation lock. */
 private[cascade] final class CoordinatorSnapshotCache:
@@ -20,5 +20,5 @@ private[cascade] final class CoordinatorSnapshotCache:
     )
 
 private[cascade] final case class CoordinatorSnapshot(
-    payloads: Vector[Vector[Byte]], fullImageBytes: Long, encoded: Int, reused: Int, encodedBytes: Long
-)
+                                                       payloads: Vector[Vector[Byte]], fullImageBytes: Long, encoded: Int, reused: Int, encodedBytes: Long
+                                                     )

@@ -1,6 +1,10 @@
 package cascade.operations
 
 final class AuthenticationMetricsSuite extends munit.FunSuite:
+  test("empty authentication snapshot matches fresh metrics for every mechanism") {
+    assertEquals(AuthenticationSnapshot.Empty, AuthenticationMetrics().snapshot)
+  }
+
   test("counts authentication outcomes in a bounded mechanism set") {
     val metrics = AuthenticationMetrics()
     metrics.recordSuccess(Some("PLAIN"))

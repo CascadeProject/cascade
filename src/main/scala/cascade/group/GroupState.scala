@@ -13,34 +13,37 @@ private[cascade] object GroupStatus:
     GroupStatus.values.find(_.id == id).getOrElse(throw ProtocolException(s"unsupported group status: $id"))
 
 private[cascade] final case class StoredProtocol(name: String, metadata: Vector[Byte])
+
 private[cascade] final case class StoredMember(
-    memberId: String,
-    groupInstanceId: Option[String],
-    sessionTimeoutMillis: Int,
-    rebalanceTimeoutMillis: Int,
-    protocols: Vector[StoredProtocol],
-    clientId: String,
-    lastHeartbeatMillis: Long,
-    assignment: Vector[Byte]
-)
+                                                memberId: String,
+                                                groupInstanceId: Option[String],
+                                                sessionTimeoutMillis: Int,
+                                                rebalanceTimeoutMillis: Int,
+                                                protocols: Vector[StoredProtocol],
+                                                clientId: String,
+                                                lastHeartbeatMillis: Long,
+                                                assignment: Vector[Byte]
+                                              )
+
 private[cascade] final case class StoredGroup(
-    groupId: String,
-    status: GroupStatus,
-    generationId: Int,
-    leaderId: String,
-    protocolType: String,
-    protocolName: String,
-    rebalanceDeadlineMillis: Long,
-    members: Vector[StoredMember],
-    joined: Vector[String],
-    pendingMemberIds: Vector[(String, Long)]
-)
+                                               groupId: String,
+                                               status: GroupStatus,
+                                               generationId: Int,
+                                               leaderId: String,
+                                               protocolType: String,
+                                               protocolName: String,
+                                               rebalanceDeadlineMillis: Long,
+                                               members: Vector[StoredMember],
+                                               joined: Vector[String],
+                                               pendingMemberIds: Vector[(String, Long)]
+                                             )
+
 private[cascade] final case class GroupImage(
-    version: Long,
-    groups: Vector[StoredGroup],
-    offsets: Vector[OffsetCommitValue],
-    consumerGroups: Vector[StoredConsumerGroup] = Vector.empty
-)
+                                              version: Long,
+                                              groups: Vector[StoredGroup],
+                                              offsets: Vector[OffsetCommitValue],
+                                              consumerGroups: Vector[StoredConsumerGroup] = Vector.empty
+                                            )
 
 private[cascade] object GroupImage:
   val Empty: GroupImage = GroupImage(0L, Vector.empty, Vector.empty, Vector.empty)

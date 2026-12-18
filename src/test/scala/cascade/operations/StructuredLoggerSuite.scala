@@ -1,10 +1,11 @@
 package cascade.operations
 
 import cascade.security.SecurityTestSupport
+import munit.FunSuite
+
 import java.io.{ByteArrayOutputStream, PrintStream}
 import java.nio.file.Files
 import java.time.Instant
-import munit.FunSuite
 
 final class StructuredLoggerSuite extends FunSuite:
   test("writes escaped deterministic JSON events to file and stderr") {

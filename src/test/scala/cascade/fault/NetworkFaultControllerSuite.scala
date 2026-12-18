@@ -2,10 +2,11 @@ package cascade.fault
 
 import cascade.cluster.{ClusterNode, PeerTransport}
 import cascade.protocol.ByteCursor
+import munit.FunSuite
+
 import java.net.SocketTimeoutException
 import java.util.concurrent.{ConcurrentLinkedQueue, CountDownLatch, Executors, TimeUnit}
 import scala.jdk.CollectionConverters.*
-import munit.FunSuite
 
 final class NetworkFaultControllerSuite extends FunSuite:
   test("reply observation preserves response bytes and healing removes the observer") {
@@ -59,6 +60,7 @@ final class NetworkFaultControllerSuite extends FunSuite:
       override def call(node: ClusterNode, apiKey: Short, payload: Array[Byte], timeoutMillis: Int): ByteCursor =
         calls += 1
         ByteCursor(Array.emptyByteArray)
+
       override def close(): Unit = closed = true
     val transport = FaultInjectingPeerTransport(1, faults, delegate)
 
@@ -158,17 +160,24 @@ final class NetworkFaultControllerSuite extends FunSuite:
       override def call(node: ClusterNode, apiKey: Short, payload: Array[Byte], timeoutMillis: Int): ByteCursor =
         order.add(payload.head.toInt)
         ByteCursor(Array(payload.head))
+
       override def close(): Unit = ()
     val transport = FaultInjectingPeerTransport(1, faults, delegate)
     val target = ClusterNode(2, "127.0.0.1", 9093)
     val executor = Executors.newFixedThreadPool(2)
     try
-      val first = executor.submit[Unit](() => { transport.call(target, -101, Array[Byte](1), 5000); () })
+      val first = executor.submit[Unit](() => {
+        transport.call(target, -101, Array[Byte](1), 5000);
+        ()
+      })
       val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5L)
       while faults.impairmentSnapshots.headOption.forall(_.pendingReorders == 0) && System.nanoTime() < deadline do
         Thread.sleep(1L)
       assertEquals(faults.impairmentSnapshots.head.pendingReorders, 1)
-      val second = executor.submit[Unit](() => { transport.call(target, -101, Array[Byte](2), 5000); () })
+      val second = executor.submit[Unit](() => {
+        transport.call(target, -101, Array[Byte](2), 5000);
+        ()
+      })
       second.get(5L, TimeUnit.SECONDS)
       first.get(5L, TimeUnit.SECONDS)
       assertEquals(order.iterator().asScala.toVector, Vector(2, 1))

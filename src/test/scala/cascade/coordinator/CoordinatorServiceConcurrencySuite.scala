@@ -1,15 +1,53 @@
 package cascade.coordinator
 
-import cascade.delivery.DeliveryCoordinator
+import cascade.broker.BrokerConfig
+import cascade.cluster.{ClusterManager, ClusterNode, CoordinatorMetadata, PeerClient}
+import cascade.delivery.*
 import cascade.group.{CommittedOffset, GroupCoordinator, GroupOffsetKey, OffsetCommitValue}
 import cascade.protocol.Errors
-import cascade.storage.{FlushPolicy, TopicRegistry}
+import cascade.storage.{FlushPolicy, RecordBatchMetadata, TopicRegistry}
+import munit.FunSuite
+
 import java.nio.file.{Files, Path}
 import java.util.concurrent.{CountDownLatch, Executors, TimeUnit}
-import munit.FunSuite
 import scala.jdk.CollectionConverters.*
 
 final class CoordinatorServiceConcurrencySuite extends FunSuite:
+  test("a local group acknowledgement cannot suppress a queued transaction repair at the same version") {
+    val directory = Files.createTempDirectory("cascade-service-repair")
+    val registry = TopicRegistry(directory.resolve("data"), 1024 * 1024, FlushPolicy.Sync)
+    val groups = GroupCoordinator(directory.resolve("offsets.log"), durableLocal = false, scheduleExpiration = false)
+    val delivery = DeliveryCoordinator(
+      directory.resolve("delivery.log"), registry, groups, durableLocal = false, scheduleExpiration = false
+    )
+    val peers = PeerClient()
+    val cluster = ClusterManager(BrokerConfig(dataDirectory = directory), registry, ClusterNode(1, "localhost", 9092), peers)
+    val machine = CoordinatorStateMachine(cluster, groups, delivery)
+    try
+      val group = CoordinatorShard.group("local")
+      val transaction = CoordinatorShard.transaction("remote")
+      val completed = CompletedTransaction("remote", 1L, 0, true, true, Vector(TransactionRange("events", 0, 0L, 0L)), Vector.empty)
+      val image = DeliveryImage.Empty.copy(version = 2L, completedTransactions = Vector(completed))
+      val versions = Vector.fill(CoordinatorShard.Count)(0L).updated(group, 1L).updated(transaction, 1L)
+      val latest = CoordinatorMetadata(2L, 0L, Vector.empty, DeliveryCodec.encode(image).toVector, versions)
+      val batch = RecordBatchMetadata(0L, 0L, 1L, 0, 0, 0, 1, true, false, 0L, 0)
+      // The group checkpoint saw the repaired store before the queued installer ran.
+      machine.recordLatest(latest, Vector(group))
+      assert(!delivery.visible("events", 0, batch))
+      machine.install(latest)
+      assert(delivery.visible("events", 0, batch))
+      machine.install(CoordinatorMetadata.Empty)
+      assert(delivery.visible("events", 0, batch))
+    finally
+      machine.close()
+      cluster.close()
+      peers.close()
+      delivery.close()
+      groups.close()
+      registry.close()
+      deleteTree(directory)
+  }
+
   test("group and delivery mutations reach independent checkpoints concurrently") {
     val directory = Files.createTempDirectory("cascade-service-concurrency")
     val registry = TopicRegistry(directory.resolve("data"), 1024 * 1024, FlushPolicy.Sync)

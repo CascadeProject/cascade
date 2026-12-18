@@ -5,7 +5,7 @@ import java.nio.file.{Files, Path}
 import javax.security.auth.x500.X500Principal
 import scala.jdk.CollectionConverters.*
 
-final case class PeerIdentityPolicy private (byNodeId: Map[Int, Set[String]]):
+final case class PeerIdentityPolicy private(byNodeId: Map[Int, Set[String]]):
   require(byNodeId.nonEmpty, "peer identity policy must not be empty")
 
   def authorize(nodeId: Int, principal: String): Boolean =

@@ -4,12 +4,10 @@ import cascade.cluster.CoordinatorMetadata
 import cascade.delivery.DeliveryShardCodec
 import cascade.group.GroupShardCodec
 import cascade.protocol.ByteCursor
+
 import scala.util.control.NonFatal
 
 object CoordinatorShardState:
-  final case class BatchMerge(metadata: CoordinatorMetadata, accepted: Vector[Boolean]):
-    require(accepted.nonEmpty, "coordinator merge batch must not be empty")
-
   /** Equal shard versions need content identity: failed quorum attempts can reuse a version. */
   def includes(current: CoordinatorMetadata, delta: CoordinatorDelta): Boolean =
     lazy val state = current.shardPayloads
@@ -32,11 +30,11 @@ object CoordinatorShardState:
     GroupShardCodec.split(groupState) ++ DeliveryShardCodec.split(deliveryState)
 
   def changes(
-      base: CoordinatorMetadata,
-      before: Vector[Vector[Byte]],
-      after: Vector[Vector[Byte]],
-      controllerTerm: Long
-  ): Option[CoordinatorDelta] =
+               base: CoordinatorMetadata,
+               before: Vector[Vector[Byte]],
+               after: Vector[Vector[Byte]],
+               controllerTerm: Long
+             ): Option[CoordinatorDelta] =
     require(before.size == CoordinatorShard.Count && after.size == CoordinatorShard.Count, "invalid shard snapshot")
     val updates = before.indices.collect {
       case id if before(id) != after(id) => CoordinatorShardUpdate(id, base.shardVersion(id), after(id))
@@ -59,6 +57,29 @@ object CoordinatorShardState:
         case Left(_) => false
     }
     BatchMerge(candidate, accepted)
+
+  private def mergeOne(current: CoordinatorMetadata, delta: CoordinatorDelta, controllerTerm: Long): Either[String, CoordinatorMetadata] =
+    if delta.controllerTerm != controllerTerm then Left("stale controller term")
+    else if delta.updates.exists(update => current.shardVersion(update.id) != update.expectedVersion) then Left("stale coordinator shard")
+    else
+      try
+        val before = current.shardPayloads
+        val after = delta.updates.foldLeft(before)((state, update) => state.updated(update.id, update.payload))
+        val oldAllocation = ByteCursor(before(CoordinatorShard.Allocator).toArray).readLong()
+        val newAllocation = ByteCursor(after(CoordinatorShard.Allocator).toArray).readLong()
+        require(newAllocation >= oldAllocation, "producer allocation cannot move backward")
+        val version = Math.addExact(current.version, 1L)
+        val initialVersions = Vector.tabulate(CoordinatorShard.Count)(current.shardVersion)
+        val versions = delta.updates.foldLeft(initialVersions) { (state, update) =>
+          state.updated(update.id, Math.addExact(update.expectedVersion, 1L))
+        }
+        Right(CoordinatorMetadata(
+          version, controllerTerm,
+          GroupShardCodec.merge(after.take(CoordinatorShard.Buckets), version),
+          DeliveryShardCodec.merge(after.drop(CoordinatorShard.Buckets), version),
+          versions
+        ))
+      catch case NonFatal(error) => Left(s"invalid coordinator delta: ${error.getMessage}")
 
   /** Joins independently advancing shard images without allowing an older shard to overwrite a newer one. */
   def mergeMonotonic(left: CoordinatorMetadata, right: CoordinatorMetadata): Either[String, CoordinatorMetadata] =
@@ -107,25 +128,5 @@ object CoordinatorShardState:
         ))
     catch case NonFatal(error) => Left(s"invalid coordinator shard checkpoint: ${error.getMessage}")
 
-  private def mergeOne(current: CoordinatorMetadata, delta: CoordinatorDelta, controllerTerm: Long): Either[String, CoordinatorMetadata] =
-    if delta.controllerTerm != controllerTerm then Left("stale controller term")
-    else if delta.updates.exists(update => current.shardVersion(update.id) != update.expectedVersion) then Left("stale coordinator shard")
-    else
-      try
-        val before = current.shardPayloads
-        val after = delta.updates.foldLeft(before)((state, update) => state.updated(update.id, update.payload))
-        val oldAllocation = ByteCursor(before(CoordinatorShard.Allocator).toArray).readLong()
-        val newAllocation = ByteCursor(after(CoordinatorShard.Allocator).toArray).readLong()
-        require(newAllocation >= oldAllocation, "producer allocation cannot move backward")
-        val version = Math.addExact(current.version, 1L)
-        val initialVersions = Vector.tabulate(CoordinatorShard.Count)(current.shardVersion)
-        val versions = delta.updates.foldLeft(initialVersions) { (state, update) =>
-          state.updated(update.id, Math.addExact(update.expectedVersion, 1L))
-        }
-        Right(CoordinatorMetadata(
-          version, controllerTerm,
-          GroupShardCodec.merge(after.take(CoordinatorShard.Buckets), version),
-          DeliveryShardCodec.merge(after.drop(CoordinatorShard.Buckets), version),
-          versions
-        ))
-      catch case NonFatal(error) => Left(s"invalid coordinator delta: ${error.getMessage}")
+  final case class BatchMerge(metadata: CoordinatorMetadata, accepted: Vector[Boolean]):
+    require(accepted.nonEmpty, "coordinator merge batch must not be empty")

@@ -32,11 +32,11 @@ final class CapacityAlertsSuite extends munit.FunSuite:
   }
 
   private def snapshot(
-      activeConnections: Int,
-      activeRequests: Int,
-      pendingFlushBytes: Long,
-      usableDiskBytes: Long
-  ): BrokerMetricsSnapshot =
+                        activeConnections: Int,
+                        activeRequests: Int,
+                        pendingFlushBytes: Long,
+                        usableDiskBytes: Long
+                      ): BrokerMetricsSnapshot =
     BrokerMetricsSnapshot(
       1, 1L, true, false, 1, false, 0, 0, activeConnections, 0L, activeRequests, 0L, 0, 0L, 0L, 0L,
       TrafficSnapshot(0L, 0L, 0L, 0L, 0L, 0L), 0L, 0L, 0L, pendingFlushBytes, 0L, 0L, 0L, 0L,

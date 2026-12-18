@@ -5,14 +5,13 @@ import java.nio.charset.{CodingErrorAction, StandardCharsets}
 import java.security.Signature
 import java.time.Clock
 import java.util.Base64
-import scala.util.control.NoStackTrace
-import scala.util.control.NonFatal
+import scala.util.control.{NoStackTrace, NonFatal}
 
 final case class OAuthIdentity(principal: String, expiresAtEpochMillis: Long, scopes: Set[String], roles: Set[String] = Set.empty)
 
 enum JwtValidationError:
   case Malformed, UnsupportedAlgorithm, UnknownKey, InvalidSignature, InvalidIssuer, InvalidAudience,
-      Expired, NotYetValid, InvalidPrincipal, MissingScope
+  Expired, NotYetValid, InvalidPrincipal, MissingScope
 
 private final case class JwtRejected(error: JwtValidationError) extends RuntimeException with NoStackTrace
 
@@ -21,7 +20,7 @@ final class JwtValidator(config: OAuthConfig, keys: ReloadableJwks, clock: Clock
     try Right(validateUnsafe(token))
     catch
       case rejection: JwtRejected => Left(rejection.error)
-      case NonFatal(_)             => Left(JwtValidationError.Malformed)
+      case NonFatal(_) => Left(JwtValidationError.Malformed)
 
   private def validateUnsafe(token: String): OAuthIdentity =
     if token.isEmpty || token.length > config.maximumTokenBytes || token.exists(character => character > 0x7f) then
@@ -79,12 +78,16 @@ final class JwtValidator(config: OAuthConfig, keys: ReloadableJwks, clock: Clock
     if bytes.isEmpty || bytes.length > maximumBytes then throw IllegalArgumentException("JWT segment size is outside policy")
     bytes
 
+  private def isBase64Url(character: Char): Boolean =
+    character >= 'A' && character <= 'Z' || character >= 'a' && character <= 'z' ||
+      character >= '0' && character <= '9' || character == '-' || character == '_'
+
   private def ecdsaJoseToDer(signature: Array[Byte], algorithm: JwtAlgorithm): Array[Byte] =
     val coordinateBytes = algorithm match
       case JwtAlgorithm.Es256 => 32
       case JwtAlgorithm.Es384 => 48
       case JwtAlgorithm.Es512 => 66
-      case _                  => reject(JwtValidationError.Malformed)
+      case _ => reject(JwtValidationError.Malformed)
     if signature.length != coordinateBytes * 2 then reject(JwtValidationError.Malformed)
     val first = derInteger(signature.take(coordinateBytes))
     val second = derInteger(signature.drop(coordinateBytes))
@@ -102,14 +105,16 @@ final class JwtValidator(config: OAuthConfig, keys: ReloadableJwks, clock: Clock
     if length < 128 then Array(length.toByte)
     else Array[Byte](0x81.toByte, length.toByte)
 
+  private def reject(error: JwtValidationError): Nothing = throw JwtRejected(error)
+
   private def objectFields(value: JsonValue): Map[String, JsonValue] = value match
     case JsonValue.ObjectValue(fields) => fields
-    case _                             => throw IllegalArgumentException("JWT JSON value must be an object")
+    case _ => throw IllegalArgumentException("JWT JSON value must be an object")
 
   private def string(fields: Map[String, JsonValue], name: String): Option[String] = fields.get(name) match
     case Some(JsonValue.StringValue(value)) => Some(value)
-    case None                               => None
-    case _                                  => throw IllegalArgumentException(s"JWT claim $name must be a string")
+    case None => None
+    case _ => throw IllegalArgumentException(s"JWT claim $name must be a string")
 
   private def integer(fields: Map[String, JsonValue], name: String): Option[Long] = fields.get(name) match
     case None => None
@@ -132,9 +137,14 @@ final class JwtValidator(config: OAuthConfig, keys: ReloadableJwks, clock: Clock
     case Some(JsonValue.ArrayValue(values)) if values.size <= 256 =>
       values.map {
         case JsonValue.StringValue(value) => validateScope(value)
-        case _                            => throw IllegalArgumentException("JWT scope is invalid")
+        case _ => throw IllegalArgumentException("JWT scope is invalid")
       }.toSet
     case _ => throw IllegalArgumentException("JWT scope is invalid")
+
+  private def validateScope(value: String): String =
+    if value.isEmpty || value.length > 256 || value.exists(_.isWhitespace) then
+      throw IllegalArgumentException("JWT scope is invalid")
+    value
 
   private def roles(fields: Map[String, JsonValue]): Set[String] = config.roleClaim match
     case None => Set.empty
@@ -154,19 +164,8 @@ final class JwtValidator(config: OAuthConfig, keys: ReloadableJwks, clock: Clock
       throw IllegalArgumentException("JWT role claim is invalid")
     value
 
-  private def validateScope(value: String): String =
-    if value.isEmpty || value.length > 256 || value.exists(_.isWhitespace) then
-      throw IllegalArgumentException("JWT scope is invalid")
-    value
-
   private def validPrincipal(value: String): Boolean =
     value.nonEmpty && value.length <= 255 && !value.exists(character => character.isControl || character.isWhitespace)
-
-  private def isBase64Url(character: Char): Boolean =
-    character >= 'A' && character <= 'Z' || character >= 'a' && character <= 'z' ||
-      character >= '0' && character <= '9' || character == '-' || character == '_'
-
-  private def reject(error: JwtValidationError): Nothing = throw JwtRejected(error)
 
 final case class OAuthBearerRequest(token: String, authorizationId: Option[String])
 
@@ -228,7 +227,7 @@ object OAuthBearerMessage:
         value.substring(index, index + 3) match
           case "=2C" => result.append(',')
           case "=3D" => result.append('=')
-          case _     => invalid("OAUTHBEARER authorization identity escape is invalid")
+          case _ => invalid("OAUTHBEARER authorization identity escape is invalid")
         index += 3
       else
         result.append(value.charAt(index))

@@ -40,11 +40,12 @@ object BackupCommand:
     def loop(remaining: List[String], result: Map[String, String]): Map[String, String] = remaining match
       case Nil => result
       case option :: value :: tail if Set(
-          "--data-dir", "--backup-dir", "--snapshot-dir", "--repository-dir", "--retain"
-        ).contains(option) =>
+        "--data-dir", "--backup-dir", "--snapshot-dir", "--repository-dir", "--retain"
+      ).contains(option) =>
         require(!result.contains(option), s"duplicate maintenance option: $option")
         loop(tail, result.updated(option, value))
       case option :: _ => throw IllegalArgumentException(s"unknown or incomplete maintenance option: $option")
+
     loop(arguments, Map.empty)
 
   private def required(options: Map[String, String], name: String): Path = Paths.get(requiredValue(options, name))

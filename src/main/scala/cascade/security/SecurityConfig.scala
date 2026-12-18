@@ -11,11 +11,11 @@ enum SecurityProtocol(val tls: Boolean, val sasl: Boolean):
 
 object SecurityProtocol:
   def parse(value: String): SecurityProtocol = value.trim.toUpperCase match
-    case "PLAINTEXT"      => SecurityProtocol.Plaintext
-    case "SSL"            => SecurityProtocol.Ssl
+    case "PLAINTEXT" => SecurityProtocol.Plaintext
+    case "SSL" => SecurityProtocol.Ssl
     case "SASL_PLAINTEXT" => SecurityProtocol.SaslPlaintext
-    case "SASL_SSL"       => SecurityProtocol.SaslSsl
-    case other             => throw IllegalArgumentException(s"unsupported security protocol: $other")
+    case "SASL_SSL" => SecurityProtocol.SaslSsl
+    case other => throw IllegalArgumentException(s"unsupported security protocol: $other")
 
 enum SaslMechanism(val wireName: String, val scram: Boolean):
   case Plain extends SaslMechanism("PLAIN", false)
@@ -38,10 +38,10 @@ enum TlsClientAuth:
 
 object TlsClientAuth:
   def parse(value: String): TlsClientAuth = value.trim.toLowerCase match
-    case "none"      => TlsClientAuth.None
+    case "none" => TlsClientAuth.None
     case "requested" => TlsClientAuth.Requested
-    case "required"  => TlsClientAuth.Required
-    case other        => throw IllegalArgumentException(s"unsupported TLS client authentication mode: $other")
+    case "required" => TlsClientAuth.Required
+    case other => throw IllegalArgumentException(s"unsupported TLS client authentication mode: $other")
 
 enum PeerSecurityProtocol(val tls: Boolean):
   case Plaintext extends PeerSecurityProtocol(false)
@@ -50,19 +50,19 @@ enum PeerSecurityProtocol(val tls: Boolean):
 object PeerSecurityProtocol:
   def parse(value: String): PeerSecurityProtocol = value.trim.toUpperCase match
     case "PLAINTEXT" => PeerSecurityProtocol.Plaintext
-    case "SSL"       => PeerSecurityProtocol.Ssl
-    case other        => throw IllegalArgumentException(s"unsupported peer security protocol: $other")
+    case "SSL" => PeerSecurityProtocol.Ssl
+    case other => throw IllegalArgumentException(s"unsupported peer security protocol: $other")
 
 final case class TlsConfig(
-    keyStore: Option[Path] = None,
-    keyStorePassword: Option[String] = None,
-    keyPassword: Option[String] = None,
-    trustStore: Option[Path] = None,
-    trustStorePassword: Option[String] = None,
-    clientAuth: TlsClientAuth = TlsClientAuth.None,
-    enabledProtocols: Vector[String] = Vector("TLSv1.3", "TLSv1.2"),
-    reloadIntervalMillis: Long = 1000L
-):
+                            keyStore: Option[Path] = None,
+                            keyStorePassword: Option[String] = None,
+                            keyPassword: Option[String] = None,
+                            trustStore: Option[Path] = None,
+                            trustStorePassword: Option[String] = None,
+                            clientAuth: TlsClientAuth = TlsClientAuth.None,
+                            enabledProtocols: Vector[String] = Vector("TLSv1.3", "TLSv1.2"),
+                            reloadIntervalMillis: Long = 1000L
+                          ):
   require(enabledProtocols.nonEmpty, "at least one TLS protocol must be enabled")
   require(enabledProtocols.distinct.size == enabledProtocols.size, "TLS protocols must be unique")
   require(reloadIntervalMillis >= 0L, "TLS reload interval cannot be negative")
@@ -77,7 +77,9 @@ enum JwtAlgorithm(val jwtName: String, val signatureName: String):
   case EdDsa extends JwtAlgorithm("EdDSA", "Ed25519")
 
   def rsa: Boolean = this == Rs256 || this == Rs384 || this == Rs512
+
   def ellipticCurve: Boolean = this == Es256 || this == Es384 || this == Es512
+
   def edwardsCurve: Boolean = this == EdDsa
 
 object JwtAlgorithm:
@@ -89,20 +91,20 @@ object JwtAlgorithm:
     }
 
 final case class OAuthConfig(
-    jwksUri: Option[URI] = None,
-    issuer: Option[String] = None,
-    audience: Option[String] = None,
-    principalClaim: String = "sub",
-    scopeClaim: String = "scope",
-    roleClaim: Option[String] = None,
-    roleMappings: Map[String, String] = Map.empty,
-    requiredScopes: Set[String] = Set.empty,
-    allowedAlgorithms: Set[JwtAlgorithm] = Set(JwtAlgorithm.Rs256),
-    clockSkewSeconds: Long = 30L,
-    jwksRefreshMillis: Long = 300000L,
-    httpTimeoutMillis: Int = 5000,
-    maximumTokenBytes: Int = 16 * 1024
-):
+                              jwksUri: Option[URI] = None,
+                              issuer: Option[String] = None,
+                              audience: Option[String] = None,
+                              principalClaim: String = "sub",
+                              scopeClaim: String = "scope",
+                              roleClaim: Option[String] = None,
+                              roleMappings: Map[String, String] = Map.empty,
+                              requiredScopes: Set[String] = Set.empty,
+                              allowedAlgorithms: Set[JwtAlgorithm] = Set(JwtAlgorithm.Rs256),
+                              clockSkewSeconds: Long = 30L,
+                              jwksRefreshMillis: Long = 300000L,
+                              httpTimeoutMillis: Int = 5000,
+                              maximumTokenBytes: Int = 16 * 1024
+                            ):
   require(issuer.forall(value => value.nonEmpty && value.length <= 2048 && !value.exists(_.isControl)), "OAuth issuer is invalid")
   require(audience.forall(value => value.nonEmpty && value.length <= 512 && !value.exists(_.isControl)), "OAuth audience is invalid")
   require(principalClaim.nonEmpty && principalClaim.length <= 128, "OAuth principal claim must contain 1-128 characters")
@@ -132,33 +134,33 @@ final case class OAuthConfig(
   }
 
 final case class AuthenticationConfig(
-    credentialsFile: Option[Path] = None,
-    scramCredentialsFile: Option[Path] = None,
-    mechanisms: Vector[SaslMechanism] = Vector(SaslMechanism.Plain),
-    oauth: OAuthConfig = OAuthConfig(),
-    reloadIntervalMillis: Long = 1000L,
-    sessionLifetimeMillis: Long = 0L
-):
+                                       credentialsFile: Option[Path] = None,
+                                       scramCredentialsFile: Option[Path] = None,
+                                       mechanisms: Vector[SaslMechanism] = Vector(SaslMechanism.Plain),
+                                       oauth: OAuthConfig = OAuthConfig(),
+                                       reloadIntervalMillis: Long = 1000L,
+                                       sessionLifetimeMillis: Long = 0L
+                                     ):
   require(mechanisms.nonEmpty, "at least one SASL mechanism must be enabled")
   require(mechanisms.distinct.size == mechanisms.size, "SASL mechanisms must be unique")
   require(reloadIntervalMillis >= 0L, "credential reload interval cannot be negative")
   require(sessionLifetimeMillis >= 0L, "SASL session lifetime cannot be negative")
 
 final case class AuthorizationConfig(
-    aclFile: Option[Path] = None,
-    reloadIntervalMillis: Long = 1000L,
-    superUsers: Set[String] = Set.empty
-):
+                                      aclFile: Option[Path] = None,
+                                      reloadIntervalMillis: Long = 1000L,
+                                      superUsers: Set[String] = Set.empty
+                                    ):
   require(reloadIntervalMillis >= 0L, "ACL reload interval cannot be negative")
 
 final case class AuditConfig(path: Option[Path] = None, forceEachEvent: Boolean = true)
 
 final case class PeerSecurityConfig(
-    protocol: PeerSecurityProtocol = PeerSecurityProtocol.Plaintext,
-    identityFile: Option[Path] = None,
-    identityReloadIntervalMillis: Long = 1000L,
-    endpointIdentificationAlgorithm: String = "HTTPS"
-):
+                                     protocol: PeerSecurityProtocol = PeerSecurityProtocol.Plaintext,
+                                     identityFile: Option[Path] = None,
+                                     identityReloadIntervalMillis: Long = 1000L,
+                                     endpointIdentificationAlgorithm: String = "HTTPS"
+                                   ):
   require(identityReloadIntervalMillis >= 0L, "peer identity reload interval cannot be negative")
   require(endpointIdentificationAlgorithm == "HTTPS", "peer TLS endpoint identification must use HTTPS hostname verification")
 
@@ -173,19 +175,19 @@ final case class PeerSecurityConfig(
     this
 
 final case class ResourceLimits(
-    maxConnections: Int = 10000,
-    maxConnectionsPerIp: Int = 1000,
-    maxInFlightRequests: Int = 10000,
-    requestBytesPerSecond: Long = 0L,
-    requestBurstBytes: Long = 0L,
-    responseBytesPerSecond: Long = 0L,
-    responseBurstBytes: Long = 0L,
-    produceBytesPerSecond: Long = 0L,
-    produceBurstBytes: Long = 0L,
-    fetchBytesPerSecond: Long = 0L,
-    fetchBurstBytes: Long = 0L,
-    maxThrottleMillis: Long = 1000L
-):
+                                 maxConnections: Int = 10000,
+                                 maxConnectionsPerIp: Int = 1000,
+                                 maxInFlightRequests: Int = 10000,
+                                 requestBytesPerSecond: Long = 0L,
+                                 requestBurstBytes: Long = 0L,
+                                 responseBytesPerSecond: Long = 0L,
+                                 responseBurstBytes: Long = 0L,
+                                 produceBytesPerSecond: Long = 0L,
+                                 produceBurstBytes: Long = 0L,
+                                 fetchBytesPerSecond: Long = 0L,
+                                 fetchBurstBytes: Long = 0L,
+                                 maxThrottleMillis: Long = 1000L
+                               ):
   require(maxConnections > 0, "maximum connections must be positive")
   require(maxConnectionsPerIp > 0, "maximum connections per IP must be positive")
   require(maxInFlightRequests > 0, "maximum in-flight requests must be positive")
@@ -204,14 +206,14 @@ final case class ResourceLimits(
   )
 
 final case class BrokerSecurityConfig(
-    protocol: SecurityProtocol = SecurityProtocol.Plaintext,
-    tls: TlsConfig = TlsConfig(),
-    authentication: AuthenticationConfig = AuthenticationConfig(),
-    authorization: AuthorizationConfig = AuthorizationConfig(),
-    audit: AuditConfig = AuditConfig(),
-    resources: ResourceLimits = ResourceLimits(),
-    peer: PeerSecurityConfig = PeerSecurityConfig()
-):
+                                       protocol: SecurityProtocol = SecurityProtocol.Plaintext,
+                                       tls: TlsConfig = TlsConfig(),
+                                       authentication: AuthenticationConfig = AuthenticationConfig(),
+                                       authorization: AuthorizationConfig = AuthorizationConfig(),
+                                       audit: AuditConfig = AuditConfig(),
+                                       resources: ResourceLimits = ResourceLimits(),
+                                       peer: PeerSecurityConfig = PeerSecurityConfig()
+                                     ):
   def validate(): BrokerSecurityConfig =
     require(!protocol.tls || tls.keyStore.nonEmpty, "TLS requires a key store")
     require(!protocol.tls || tls.keyStorePassword.nonEmpty, "TLS requires a key-store password")

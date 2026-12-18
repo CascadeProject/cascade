@@ -1,43 +1,28 @@
 package cascade.broker
 
+import cascade.backup.*
+import cascade.cluster.*
 import cascade.concurrent.IoLock
-
-import cascade.cluster.{ClusterManager, ClusterNode, PeerClient, PeerTransport, ReplicationManager}
 import cascade.coordinator.{CoordinatorReadMetrics, CoordinatorStateMachine}
 import cascade.delivery.DeliveryCoordinator
 import cascade.group.GroupCoordinator
-import cascade.operations.{AuthenticationMetrics, BrokerHealth, BrokerMetricsSnapshot, CapacityLimits, CapacityMonitor, HealthPolicy, OperationsServer, PeerSecurityMetrics, StructuredLogger, TrafficMetrics, TrafficQuotaSnapshot}
+import cascade.operations.*
 import cascade.protocol.{ApiKey, ProtocolException, ProtocolThrottle}
-import cascade.security.{ConnectionAdmission, ConnectionAdmissionSnapshot, ConnectionSession, QuotaDecision, QuotaKind, QuotaLimit, ReloadableTlsContext, RequestAdmission, RequestAdmissionSnapshot, RequestQuota, RequestQuotaSnapshot, TlsClientAuth}
+import cascade.security.*
 import cascade.storage.{FlushStatistics, TopicRegistry}
-import cascade.backup.{BackupCreator, BackupManifest, ClusterSnapshotCoordinator, ClusterSnapshotManifest, ClusterSnapshotParticipant, LocalSnapshotContent, Sha256, SnapshotRequestBarrier, SnapshotWatermark}
-import java.io.{BufferedInputStream, BufferedOutputStream, DataInputStream, DataOutputStream, EOFException}
+
+import java.io.*
 import java.net.{InetSocketAddress, ServerSocket, Socket, SocketException}
-import java.nio.file.Files
-import javax.net.ssl.{SSLPeerUnverifiedException, SSLSocket}
-import java.util.concurrent.{ConcurrentHashMap, CountDownLatch, ExecutorService, Executors, TimeUnit}
-import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong}
-import java.nio.file.Path
+import java.nio.file.{Files, Path}
 import java.util.UUID
+import java.util.concurrent.*
+import java.util.concurrent.atomic.{AtomicBoolean, AtomicLong}
+import javax.net.ssl.{SSLPeerUnverifiedException, SSLSocket}
 
 final class KafkaBroker(
-    val config: BrokerConfig,
-    peerTransportFactory: (ClusterNode, Option[ReloadableTlsContext]) => PeerTransport
-) extends AutoCloseable:
-  def this(config: BrokerConfig, peerTransportFactory: ClusterNode => PeerTransport) =
-    this(config, (node, _) => peerTransportFactory(node))
-
-  def this(config: BrokerConfig) =
-    this(
-      config,
-      (_, tlsContext) => PeerClient(
-        localNodeId = if config.security.peer.protocol.tls then config.nodeId else -1,
-        security = config.security.peer,
-        tls = Option.when(config.security.peer.protocol.tls)(config.security.tls),
-        tlsContext = tlsContext
-      )
-    )
-
+                         val config: BrokerConfig,
+                         peerTransportFactory: (ClusterNode, Option[ReloadableTlsContext]) => PeerTransport
+                       ) extends AutoCloseable:
   config.security.validate(): Unit
   config.operations.validate(): Unit
   private val running = AtomicBoolean(false)
@@ -70,6 +55,7 @@ final class KafkaBroker(
   )
   private val requestAdmission = RequestAdmission(config.security.resources.maxInFlightRequests)
   private val snapshotBarrier = SnapshotRequestBarrier()
+  @volatile private var clusterManager: ClusterManager | Null = null
   private val requestQuota = RequestQuota(
     config.security.resources.requestBytesPerSecond,
     config.security.resources.requestBurstBytes,
@@ -126,7 +112,6 @@ final class KafkaBroker(
   )
   @volatile private var acceptThread: Thread | Null = null
   @volatile private var handler: RequestHandler | Null = null
-  @volatile private var clusterManager: ClusterManager | Null = null
   @volatile private var replicationManager: ReplicationManager | Null = null
   @volatile private var deliveryCoordinator: DeliveryCoordinator | Null = null
   @volatile private var coordinatorStateMachine: CoordinatorStateMachine | Null = null
@@ -135,6 +120,20 @@ final class KafkaBroker(
   @volatile private var operationsServer: OperationsServer | Null = null
   @volatile private var capacityMonitor: CapacityMonitor | Null = null
   @volatile private var clusterSnapshotCoordinator: ClusterSnapshotCoordinator | Null = null
+
+  def this(config: BrokerConfig, peerTransportFactory: ClusterNode => PeerTransport) =
+    this(config, (node, _) => peerTransportFactory(node))
+
+  def this(config: BrokerConfig) =
+    this(
+      config,
+      (_, tlsContext) => PeerClient(
+        localNodeId = if config.security.peer.protocol.tls then config.nodeId else -1,
+        security = config.security.peer,
+        tls = Option.when(config.security.peer.protocol.tls)(config.security.tls),
+        tlsContext = tlsContext
+      )
+    )
 
   def start(): Unit = synchronized {
     if closed.get() then throw IllegalStateException("broker is closed")
@@ -233,70 +232,18 @@ final class KafkaBroker(
       )
   }
 
-  def boundPort: Int = server.getLocalPort
-
-  def advertisedPort: Int = config.advertisedPort.getOrElse(boundPort)
-
-  def bootstrapServers: String = s"${config.advertisedHost}:$advertisedPort"
-
-  def operationsPort: Option[Int] = Option(operationsServer).map(_.boundPort)
-
-  def flushStatistics: FlushStatistics = registry.flushStatistics
-
-  def lifecycleStatistics: cascade.storage.LifecycleStatistics = registry.lifecycleStatistics
-
-  private[cascade] def partitionCleanupProgress(
-      topic: String,
-      partition: Int
-  ): Option[(Option[cascade.storage.PartitionCleanupDecision], Option[cascade.storage.PartitionCleanupDecision])] =
-    registry.partition(topic, partition).map(_.cleanupProgress)
-
-  def connectionAdmissionSnapshot: ConnectionAdmissionSnapshot = connectionAdmission.snapshot
-
-  private[cascade] def groupCoordinatorReady(groupId: String): Boolean =
-    Option(clusterManager).exists(_.ownsCoordinator(groupId))
-
-  def requestAdmissionSnapshot: RequestAdmissionSnapshot = requestAdmission.snapshot
-
-  def requestQuotaSnapshot: RequestQuotaSnapshot = requestQuota.snapshot
-
-  def responseQuotaSnapshot: RequestQuotaSnapshot = responseQuota.snapshot
-
-  def produceQuotaSnapshot: RequestQuotaSnapshot = produceQuota.snapshot
-
-  def fetchQuotaSnapshot: RequestQuotaSnapshot = fetchQuota.snapshot
-
-  def distributedQuotaSnapshot: cascade.security.DistributedQuotaSnapshot =
-    Option(clusterManager).map(_.distributedQuotaSnapshot).getOrElse(cascade.security.DistributedQuotaSnapshot())
-
-  private[cascade] def reserveClusterQuota(
-      kind: QuotaKind,
-      principal: String,
-      bytes: Int,
-      rejectExcess: Boolean = true
-  ): Option[QuotaDecision] = distributedQuotaReservation(kind, principal, bytes, rejectExcess)
-
-  /** Creates a checksummed, restore-compatible snapshot while the broker remains online. */
-  def createOnlineSnapshot(targetDirectory: Path): BackupManifest =
-    if !running.get() then throw IllegalStateException("broker must be running for an online snapshot")
-    val cluster = Option(clusterManager).getOrElse(throw IllegalStateException("cluster manager is not initialized"))
-    if !cluster.supportsFeature(cascade.cluster.ClusterFeature.OnlineSnapshot) then
-      throw IllegalStateException("online snapshots require every voter to advertise the feature")
-    val snapshotId = UUID.randomUUID()
-    val leaseMillis = math.max(60_000L, Math.multiplyExact(config.replicaRecoveryTimeoutMillis.toLong, 2L))
-    snapshotBarrier.freeze(snapshotId, leaseMillis)
-    val capture = snapshotBarrier.beginCapture(snapshotId)
-    try localSnapshot(targetDirectory)._1
-    finally
-      capture.close()
-      snapshotBarrier.release(snapshotId)
-
-  /** Coordinates one fenced snapshot artifact per voter and atomically publishes the cluster manifest. */
-  def createClusterSnapshot(targetDirectory: Path): ClusterSnapshotManifest =
-    if !running.get() then throw IllegalStateException("broker must be running for a cluster snapshot")
-    Option(clusterSnapshotCoordinator)
-      .getOrElse(throw IllegalStateException("cluster snapshot coordinator is not initialized"))
-      .create(targetDirectory)
+  def healthSnapshot: BrokerHealth =
+    BrokerHealth.evaluate(
+      metricsSnapshot,
+      HealthPolicy(
+        config.operations.readinessMaxPendingFlushBytes,
+        math.max(config.storageLifecycle.minimumFreeBytes, config.operations.capacityAlerts.minimumFreeBytes)
+      ),
+      eventLog.lastFailure,
+      Option(handler).flatMap(_.peerIdentityReloadError),
+      Option(handler).flatMap(_.credentialReloadError),
+      tlsContext.flatMap(_.lastReloadError)
+    )
 
   def metricsSnapshot: BrokerMetricsSnapshot =
     val cluster = Option(clusterManager)
@@ -354,55 +301,6 @@ final class KafkaBroker(
       coordinatorQuorum = cluster.map(_.coordinatorQuorumSnapshot).getOrElse(cascade.coordinator.CoordinatorQuorumSnapshot()),
       distributedQuota = cluster.map(_.distributedQuotaSnapshot).getOrElse(cascade.security.DistributedQuotaSnapshot())
     )
-
-  def healthSnapshot: BrokerHealth =
-    BrokerHealth.evaluate(
-      metricsSnapshot,
-      HealthPolicy(
-        config.operations.readinessMaxPendingFlushBytes,
-        math.max(config.storageLifecycle.minimumFreeBytes, config.operations.capacityAlerts.minimumFreeBytes)
-      ),
-      eventLog.lastFailure,
-      Option(handler).flatMap(_.peerIdentityReloadError),
-      Option(handler).flatMap(_.credentialReloadError),
-      tlsContext.flatMap(_.lastReloadError)
-    )
-
-  override def close(): Unit = synchronized {
-    if closed.compareAndSet(false, true) then
-      if operationalEventsEnabled then eventLog.info("broker_stopping", brokerFields)
-      running.set(false)
-      stopping.countDown()
-      snapshotBarrier.stopAdmission()
-      groupCoordinator.stopRebalances()
-      Option(capacityMonitor).foreach(_.close())
-      Option(operationsServer).foreach(_.close())
-      server.close()
-      // Interrupting a handler in FileChannel.write/force closes the shared audit
-      // or journal channel. Wake socket readers directly and let admitted work drain.
-      connections.shutdown()
-      Option(acceptThread).foreach(_.join(5000))
-      openSockets.forEach { socket =>
-        try socket.close()
-        catch case _: java.io.IOException => ()
-      }
-      connections.close()
-      registry.stopLifecycle()
-      Option(handler).foreach(_.close())
-      Option(clusterSnapshotCoordinator).foreach(_.close())
-      Option(coordinatorStateMachine).foreach(_.close())
-      Option(replicationManager).foreach(_.close())
-      Option(clusterManager).foreach(_.close())
-      Option(snapshotPeerClient).foreach(_.close())
-      Option(peerClient).foreach(_.close())
-      tlsContext.foreach(_.close())
-      Option(deliveryCoordinator).foreach(_.close())
-      groupCoordinator.close()
-      registry.close()
-      shutdownMarker.markClean()
-      if operationalEventsEnabled then eventLog.info("broker_stopped", brokerFields)
-      eventLog.close()
-  }
 
   private def acceptLoop(): Unit =
     while running.get() do
@@ -463,12 +361,12 @@ final class KafkaBroker(
     finally socket.close()
 
   private def handleAdmitted(
-      frame: Array[Byte],
-      apiKey: Short,
-      session: ConnectionSession,
-      output: DataOutputStream,
-      enforceTrafficQuota: Boolean
-  ): Boolean =
+                              frame: Array[Byte],
+                              apiKey: Short,
+                              session: ConnectionSession,
+                              output: DataOutputStream,
+                              enforceTrafficQuota: Boolean
+                            ): Boolean =
     val snapshotControl = apiKey == cascade.cluster.InternalApi.SnapshotPrepare ||
       apiKey == cascade.cluster.InternalApi.SnapshotCapture || apiKey == cascade.cluster.InternalApi.SnapshotRelease
     val barrierLease = Option.unless(snapshotControl)(snapshotBarrier.enter())
@@ -504,24 +402,11 @@ final class KafkaBroker(
             lease.close()
     finally barrierLease.foreach(_.close())
 
-  private def localSnapshot(targetDirectory: Path): (BackupManifest, Map[cascade.storage.TopicPartition, Long]) =
-    var capturedWatermarks = Map.empty[cascade.storage.TopicPartition, Long]
-    val manifest = registry.withSnapshotBarrier { watermarks =>
-      capturedWatermarks = watermarks
-      BackupCreator.createOnline(config.dataDirectory, targetDirectory)
-    }
-    manifest -> capturedWatermarks
-
-  private def localSnapshotContent(targetDirectory: Path): LocalSnapshotContent =
-    val (manifest, watermarks) = localSnapshot(targetDirectory)
-    LocalSnapshotContent(
-      Sha256.file(targetDirectory.resolve(BackupManifest.FileName)),
-      manifest.entries.size,
-      manifest.entries.map(_.length).sum,
-      watermarks.toVector.map { case (partition, highWatermark) =>
-        SnapshotWatermark(partition.topic, partition.partition, highWatermark)
-      }.sortBy(value => value.topic -> value.partition)
-    )
+  private def egressDelay(quota: RequestQuota, principal: String, bytes: Int): Long =
+    quota.evaluate(principal, bytes, rejectExcess = false) match
+      case QuotaDecision.Throttle(delayMillis) => delayMillis
+      case QuotaDecision.Allowed => 0L
+      case QuotaDecision.Rejected(_) => throw IllegalStateException("egress quota unexpectedly rejected traffic")
 
   private def applyIngressQuota(quota: RequestQuota, session: ConnectionSession, bytes: Int): Boolean =
     quota.evaluate(session.principal, bytes) match
@@ -530,25 +415,6 @@ final class KafkaBroker(
         session.addThrottle(delayMillis)
         !stopping.await(delayMillis, TimeUnit.MILLISECONDS)
       case QuotaDecision.Allowed => true
-
-  private def egressDelay(quota: RequestQuota, principal: String, bytes: Int): Long =
-    quota.evaluate(principal, bytes, rejectExcess = false) match
-      case QuotaDecision.Throttle(delayMillis) => delayMillis
-      case QuotaDecision.Allowed               => 0L
-      case QuotaDecision.Rejected(_)           => throw IllegalStateException("egress quota unexpectedly rejected traffic")
-
-  private def quotaShareCount: Int =
-    Option(clusterManager).map(_.clusterNodes.size).getOrElse(math.max(1, config.clusterNodes.size))
-
-  private def distributedQuotaReservation(
-      kind: QuotaKind,
-      principal: String,
-      bytes: Int,
-      rejectExcess: Boolean
-  ): Option[QuotaDecision] =
-    Option(clusterManager).flatMap(
-      _.reserveClusterQuota(kind, principal, bytes, rejectExcess, QuotaLimit.forKind(config.security.resources, kind))
-    )
 
   private def requestApiKey(frame: Array[Byte]): Short =
     if frame.length < 2 then -1.toShort
@@ -580,16 +446,149 @@ final class KafkaBroker(
           secure.setUseClientMode(false)
           secure.setEnabledProtocols(config.security.tls.enabledProtocols.toArray)
           config.security.tls.clientAuth match
-            case TlsClientAuth.None      => ()
+            case TlsClientAuth.None => ()
             case TlsClientAuth.Requested => secure.setWantClientAuth(true)
-            case TlsClientAuth.Required  => secure.setNeedClientAuth(true)
+            case TlsClientAuth.Required => secure.setNeedClientAuth(true)
           secure
         catch
           case error: Throwable =>
             socket.close()
             throw error
 
+  private def localSnapshotContent(targetDirectory: Path): LocalSnapshotContent =
+    val (manifest, watermarks) = localSnapshot(targetDirectory)
+    LocalSnapshotContent(
+      Sha256.file(targetDirectory.resolve(BackupManifest.FileName)),
+      manifest.entries.size,
+      manifest.entries.map(_.length).sum,
+      watermarks.toVector.map { case (partition, highWatermark) =>
+        SnapshotWatermark(partition.topic, partition.partition, highWatermark)
+      }.sortBy(value => value.topic -> value.partition)
+    )
+
+  def bootstrapServers: String = s"${config.advertisedHost}:$advertisedPort"
+
+  def advertisedPort: Int = config.advertisedPort.getOrElse(boundPort)
+
+  def boundPort: Int = server.getLocalPort
+
+  def operationsPort: Option[Int] = Option(operationsServer).map(_.boundPort)
+
+  def flushStatistics: FlushStatistics = registry.flushStatistics
+
+  def lifecycleStatistics: cascade.storage.LifecycleStatistics = registry.lifecycleStatistics
+
+  def connectionAdmissionSnapshot: ConnectionAdmissionSnapshot = connectionAdmission.snapshot
+
+  def requestAdmissionSnapshot: RequestAdmissionSnapshot = requestAdmission.snapshot
+
+  def requestQuotaSnapshot: RequestQuotaSnapshot = requestQuota.snapshot
+
+  def responseQuotaSnapshot: RequestQuotaSnapshot = responseQuota.snapshot
+
+  def produceQuotaSnapshot: RequestQuotaSnapshot = produceQuota.snapshot
+
+  def fetchQuotaSnapshot: RequestQuotaSnapshot = fetchQuota.snapshot
+
+  def distributedQuotaSnapshot: cascade.security.DistributedQuotaSnapshot =
+    Option(clusterManager).map(_.distributedQuotaSnapshot).getOrElse(cascade.security.DistributedQuotaSnapshot())
+
+  /** Creates a checksummed, restore-compatible snapshot while the broker remains online. */
+  def createOnlineSnapshot(targetDirectory: Path): BackupManifest =
+    if !running.get() then throw IllegalStateException("broker must be running for an online snapshot")
+    val cluster = Option(clusterManager).getOrElse(throw IllegalStateException("cluster manager is not initialized"))
+    if !cluster.supportsFeature(cascade.cluster.ClusterFeature.OnlineSnapshot) then
+      throw IllegalStateException("online snapshots require every voter to advertise the feature")
+    val snapshotId = UUID.randomUUID()
+    val leaseMillis = math.max(60_000L, Math.multiplyExact(config.replicaRecoveryTimeoutMillis.toLong, 2L))
+    snapshotBarrier.freeze(snapshotId, leaseMillis)
+    val capture = snapshotBarrier.beginCapture(snapshotId)
+    try localSnapshot(targetDirectory)._1
+    finally
+      capture.close()
+      snapshotBarrier.release(snapshotId)
+
+  private def localSnapshot(targetDirectory: Path): (BackupManifest, Map[cascade.storage.TopicPartition, Long]) =
+    var capturedWatermarks = Map.empty[cascade.storage.TopicPartition, Long]
+    val manifest = registry.withSnapshotBarrier { watermarks =>
+      capturedWatermarks = watermarks
+      BackupCreator.createOnline(config.dataDirectory, targetDirectory)
+    }
+    manifest -> capturedWatermarks
+
+  /** Coordinates one fenced snapshot artifact per voter and atomically publishes the cluster manifest. */
+  def createClusterSnapshot(targetDirectory: Path): ClusterSnapshotManifest =
+    if !running.get() then throw IllegalStateException("broker must be running for a cluster snapshot")
+    Option(clusterSnapshotCoordinator)
+      .getOrElse(throw IllegalStateException("cluster snapshot coordinator is not initialized"))
+      .create(targetDirectory)
+
+  override def close(): Unit = synchronized {
+    if closed.compareAndSet(false, true) then
+      if operationalEventsEnabled then eventLog.info("broker_stopping", brokerFields)
+      running.set(false)
+      stopping.countDown()
+      snapshotBarrier.stopAdmission()
+      groupCoordinator.stopRebalances()
+      Option(capacityMonitor).foreach(_.close())
+      Option(operationsServer).foreach(_.close())
+      server.close()
+      // Interrupting a handler in FileChannel.write/force closes the shared audit
+      // or journal channel. Wake socket readers directly and let admitted work drain.
+      connections.shutdown()
+      Option(acceptThread).foreach(_.join(5000))
+      openSockets.forEach { socket =>
+        try socket.close()
+        catch case _: java.io.IOException => ()
+      }
+      connections.close()
+      registry.stopLifecycle()
+      Option(handler).foreach(_.close())
+      Option(clusterSnapshotCoordinator).foreach(_.close())
+      Option(coordinatorStateMachine).foreach(_.close())
+      Option(replicationManager).foreach(_.close())
+      Option(clusterManager).foreach(_.close())
+      Option(snapshotPeerClient).foreach(_.close())
+      Option(peerClient).foreach(_.close())
+      tlsContext.foreach(_.close())
+      Option(deliveryCoordinator).foreach(_.close())
+      groupCoordinator.close()
+      registry.close()
+      shutdownMarker.markClean()
+      if operationalEventsEnabled then eventLog.info("broker_stopped", brokerFields)
+      eventLog.close()
+  }
+
   private def brokerFields: Map[String, String] = Map(
     "node_id" -> config.nodeId.toString,
     "data_directory" -> config.dataDirectory.toAbsolutePath.normalize().toString
   )
+
+  private[cascade] def partitionCleanupProgress(
+                                                 topic: String,
+                                                 partition: Int
+                                               ): Option[(Option[cascade.storage.PartitionCleanupDecision], Option[cascade.storage.PartitionCleanupDecision])] =
+    registry.partition(topic, partition).map(_.cleanupProgress)
+
+  private[cascade] def groupCoordinatorReady(groupId: String): Boolean =
+    Option(clusterManager).exists(_.ownsCoordinator(groupId))
+
+  private[cascade] def reserveClusterQuota(
+                                            kind: QuotaKind,
+                                            principal: String,
+                                            bytes: Int,
+                                            rejectExcess: Boolean = true
+                                          ): Option[QuotaDecision] = distributedQuotaReservation(kind, principal, bytes, rejectExcess)
+
+  private def distributedQuotaReservation(
+                                           kind: QuotaKind,
+                                           principal: String,
+                                           bytes: Int,
+                                           rejectExcess: Boolean
+                                         ): Option[QuotaDecision] =
+    Option(clusterManager).flatMap(
+      _.reserveClusterQuota(kind, principal, bytes, rejectExcess, QuotaLimit.forKind(config.security.resources, kind))
+    )
+
+  private def quotaShareCount: Int =
+    Option(clusterManager).map(_.clusterNodes.size).getOrElse(math.max(1, config.clusterNodes.size))

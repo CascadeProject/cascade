@@ -1,7 +1,8 @@
 package cascade.coordinator
 
-import java.util.concurrent.{Executors, TimeUnit}
 import munit.FunSuite
+
+import java.util.concurrent.{Executors, TimeUnit}
 
 final class CoordinatorReadMetricsSuite extends FunSuite:
   test("records acknowledged view activity without key labels") {

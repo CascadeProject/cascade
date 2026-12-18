@@ -1,32 +1,34 @@
 package cascade.storage
 
 import cascade.protocol.CorruptRecordException
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.util.Arrays
-import java.io.{ByteArrayInputStream, ByteArrayOutputStream, InputStream, OutputStream}
-import java.util.zip.{CRC32C, GZIPInputStream, GZIPOutputStream}
-import org.xerial.snappy.{SnappyInputStream, SnappyOutputStream}
-import net.jpountz.lz4.{LZ4FrameInputStream, LZ4FrameOutputStream}
 import com.github.luben.zstd.{ZstdInputStreamNoFinalizer, ZstdOutputStreamNoFinalizer}
+import net.jpountz.lz4.{LZ4FrameInputStream, LZ4FrameOutputStream}
+import org.xerial.snappy.{SnappyInputStream, SnappyOutputStream}
+
+import java.io.{ByteArrayInputStream, ByteArrayOutputStream, InputStream, OutputStream}
+import java.nio.{ByteBuffer, ByteOrder}
+import java.util.Arrays
+import java.util.zip.{CRC32C, GZIPInputStream, GZIPOutputStream}
 import scala.util.control.NonFatal
 
 final case class PreparedBatch(baseOffset: Long, lastOffset: Long, bytes: Array[Byte])
+
 final case class RecordBatchMetadata(
-    baseOffset: Long,
-    lastOffset: Long,
-    producerId: Long,
-    producerEpoch: Short,
-    baseSequence: Int,
-    lastSequence: Int,
-    recordCount: Int,
-    transactional: Boolean,
-    control: Boolean,
-    maxTimestamp: Long,
-    compressionType: Int
-)
+                                      baseOffset: Long,
+                                      lastOffset: Long,
+                                      producerId: Long,
+                                      producerEpoch: Short,
+                                      baseSequence: Int,
+                                      lastSequence: Int,
+                                      recordCount: Int,
+                                      transactional: Boolean,
+                                      control: Boolean,
+                                      maxTimestamp: Long,
+                                      compressionType: Int
+                                    )
 
 final case class IndexedRecord(offset: Long, timestamp: Long, key: Option[Vector[Byte]], tombstone: Boolean)
+
 private final case class EncodedRecord(indexed: IndexedRecord, bytes: Array[Byte])
 
 object RecordBatch:
@@ -34,22 +36,6 @@ object RecordBatch:
   private val CrcOffset = 17
   private val CrcCoverageOffset = 21
   private val MaximumDecodedBatchBytes = 128 * 1024 * 1024
-
-  private[cascade] def computedCrc(bytes: Array[Byte]): Int =
-    if bytes.length < CrcCoverageOffset then throw CorruptRecordException("record batch is too short for CRC32C")
-    val crc = CRC32C()
-    crc.update(bytes, CrcCoverageOffset, bytes.length - CrcCoverageOffset)
-    crc.getValue.toInt
-
-  private[cascade] def storedCrc(bytes: Array[Byte]): Int =
-    if bytes.length < CrcCoverageOffset then throw CorruptRecordException("record batch is too short for CRC32C")
-    ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN).getInt(CrcOffset)
-
-  private[cascade] def rewriteCrc(bytes: Array[Byte]): Unit =
-    ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN).putInt(CrcOffset, computedCrc(bytes)): Unit
-
-  private[cascade] def hasValidCrc(bytes: Array[Byte]): Boolean =
-    storedCrc(bytes) == computedCrc(bytes)
 
   /** Splits a Kafka record set, validates batch envelopes, and assigns broker offsets. */
   def prepare(recordSet: Array[Byte], firstOffset: Long): Vector[PreparedBatch] =
@@ -86,6 +72,13 @@ object RecordBatch:
   def lastOffset(bytes: Array[Byte]): Long =
     val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
     Math.addExact(buffer.getLong(0), buffer.getInt(23).toLong)
+
+  /** Decodes keys from every Kafka magic-v2 compression codec. */
+  def indexedRecords(bytes: Array[Byte]): Option[Vector[IndexedRecord]] =
+    try
+      val metadata = RecordBatch.metadata(bytes)
+      decodedRecords(bytes, metadata).map(_.map(_.indexed))
+    catch case NonFatal(_) => None
 
   def metadata(bytes: Array[Byte]): RecordBatchMetadata =
     val buffer = validatedHeader(bytes)
@@ -136,43 +129,6 @@ object RecordBatch:
         f"record batch CRC32C mismatch: stored=0x${expectedCrc & 0xffffffffL}%08x, computed=0x${actualCrc & 0xffffffffL}%08x"
       )
     buffer
-
-  /** Decodes keys from every Kafka magic-v2 compression codec. */
-  def indexedRecords(bytes: Array[Byte]): Option[Vector[IndexedRecord]] =
-    try
-      val metadata = RecordBatch.metadata(bytes)
-      decodedRecords(bytes, metadata).map(_.map(_.indexed))
-    catch case NonFatal(_) => None
-
-  /** Returns a rewritten batch, the original batch, or None when every compactable record is obsolete. */
-  def compact(
-      bytes: Array[Byte],
-      latestOffsets: Map[Vector[Byte], Long],
-      deleteTombstonesBeforeMillis: Long
-  ): Option[Array[Byte]] =
-    try
-      val metadata = RecordBatch.metadata(bytes)
-      if metadata.transactional || metadata.control then Some(bytes)
-      else decodedRecords(bytes, metadata) match
-        case None => Some(bytes)
-        case Some(records) =>
-          val retained = records.filter { record =>
-            record.indexed.key match
-              case None => true
-              case Some(key) =>
-                latestOffsets.get(key).contains(record.indexed.offset) &&
-                  (!record.indexed.tombstone || record.indexed.timestamp >= deleteTombstonesBeforeMillis)
-          }
-          if retained.size == records.size then Some(bytes)
-          else if retained.isEmpty then None
-          else Some(rebuild(bytes, metadata, retained))
-    catch case NonFatal(_) => Some(bytes)
-
-  def totalSize(prefix: Array[Byte]): Int =
-    if prefix.length < 12 then throw CorruptRecordException("record batch prefix is too short")
-    val batchLength = ByteBuffer.wrap(prefix).order(ByteOrder.BIG_ENDIAN).getInt(8)
-    try Math.addExact(batchLength, 12)
-    catch case _: ArithmeticException => throw CorruptRecordException(s"invalid record batch length: $batchLength")
 
   private def decodedRecords(bytes: Array[Byte], metadata: RecordBatchMetadata): Option[Vector[EncodedRecord]] =
     val payload = Arrays.copyOfRange(bytes, MinimumSize, bytes.length)
@@ -239,21 +195,6 @@ object RecordBatch:
     if buffer.hasRemaining then throw CorruptRecordException("record batch contains trailing bytes")
     Some(records.result())
 
-  private def rebuild(original: Array[Byte], metadata: RecordBatchMetadata, records: Vector[EncodedRecord]): Array[Byte] =
-    val plain = records.iterator.flatMap(_.bytes).toArray
-    val payload = if metadata.compressionType == 0 then plain else compress(plain, metadata.compressionType)
-    val rebuilt = Arrays.copyOf(original, MinimumSize + payload.length)
-    System.arraycopy(payload, 0, rebuilt, MinimumSize, payload.length)
-    val buffer = ByteBuffer.wrap(rebuilt).order(ByteOrder.BIG_ENDIAN)
-    buffer.putInt(8, rebuilt.length - 12)
-    buffer.putInt(57, records.size)
-    rewriteCrc(rebuilt)
-    val rebuiltMetadata = RecordBatch.metadata(rebuilt)
-    val decodedCount = decodedRecords(rebuilt, rebuiltMetadata).fold(-1)(_.size)
-    if decodedCount != records.size then
-      throw CorruptRecordException(s"rewritten record count $decodedCount does not match ${records.size}")
-    rebuilt
-
   private def decompress(value: Array[Byte], codec: Int): Array[Byte] =
     val source = ByteArrayInputStream(value)
     val input: InputStream = codec match
@@ -268,18 +209,6 @@ object RecordBatch:
       decoded
     finally input.close()
 
-  private def compress(value: Array[Byte], codec: Int): Array[Byte] =
-    val output = ByteArrayOutputStream()
-    val compressed: OutputStream = codec match
-      case 1 => GZIPOutputStream(output)
-      case 2 => SnappyOutputStream(output)
-      case 3 => LZ4FrameOutputStream(output)
-      case 4 => ZstdOutputStreamNoFinalizer(output)
-      case _ => throw CorruptRecordException(s"unsupported record compression type: $codec")
-    try compressed.write(value)
-    finally compressed.close()
-    output.toByteArray
-
   private def readNullableBytes(buffer: ByteBuffer): Option[Vector[Byte]] =
     val length = readVarInt(buffer)
     if length == -1 then None
@@ -292,10 +221,6 @@ object RecordBatch:
   private def readVarInt(buffer: ByteBuffer): Int =
     val raw = readUnsignedVarLong(buffer, 5)
     ((raw >>> 1) ^ -(raw & 1L)).toInt
-
-  private def readVarLong(buffer: ByteBuffer): Long =
-    val raw = readUnsignedVarLong(buffer, 10)
-    (raw >>> 1) ^ -(raw & 1L)
 
   private def readUnsignedVarLong(buffer: ByteBuffer, maximumBytes: Int): Long =
     var result = 0L
@@ -314,3 +239,80 @@ object RecordBatch:
       count += 1
     if !complete then throw CorruptRecordException("variable-length integer is too long")
     result
+
+  private def readVarLong(buffer: ByteBuffer): Long =
+    val raw = readUnsignedVarLong(buffer, 10)
+    (raw >>> 1) ^ -(raw & 1L)
+
+  /** Returns a rewritten batch, the original batch, or None when every compactable record is obsolete. */
+  def compact(
+               bytes: Array[Byte],
+               latestOffsets: Map[Vector[Byte], Long],
+               deleteTombstonesBeforeMillis: Long
+             ): Option[Array[Byte]] =
+    try
+      val metadata = RecordBatch.metadata(bytes)
+      if metadata.transactional || metadata.control then Some(bytes)
+      else decodedRecords(bytes, metadata) match
+        case None => Some(bytes)
+        case Some(records) =>
+          val retained = records.filter { record =>
+            record.indexed.key match
+              case None => true
+              case Some(key) =>
+                latestOffsets.get(key).contains(record.indexed.offset) &&
+                  (!record.indexed.tombstone || record.indexed.timestamp >= deleteTombstonesBeforeMillis)
+          }
+          if retained.size == records.size then Some(bytes)
+          else if retained.isEmpty then None
+          else Some(rebuild(bytes, metadata, retained))
+    catch case NonFatal(_) => Some(bytes)
+
+  def totalSize(prefix: Array[Byte]): Int =
+    if prefix.length < 12 then throw CorruptRecordException("record batch prefix is too short")
+    val batchLength = ByteBuffer.wrap(prefix).order(ByteOrder.BIG_ENDIAN).getInt(8)
+    try Math.addExact(batchLength, 12)
+    catch case _: ArithmeticException => throw CorruptRecordException(s"invalid record batch length: $batchLength")
+
+  private[cascade] def rewriteCrc(bytes: Array[Byte]): Unit =
+    ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN).putInt(CrcOffset, computedCrc(bytes)): Unit
+
+  private[cascade] def hasValidCrc(bytes: Array[Byte]): Boolean =
+    storedCrc(bytes) == computedCrc(bytes)
+
+  private[cascade] def computedCrc(bytes: Array[Byte]): Int =
+    if bytes.length < CrcCoverageOffset then throw CorruptRecordException("record batch is too short for CRC32C")
+    val crc = CRC32C()
+    crc.update(bytes, CrcCoverageOffset, bytes.length - CrcCoverageOffset)
+    crc.getValue.toInt
+
+  private[cascade] def storedCrc(bytes: Array[Byte]): Int =
+    if bytes.length < CrcCoverageOffset then throw CorruptRecordException("record batch is too short for CRC32C")
+    ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN).getInt(CrcOffset)
+
+  private def rebuild(original: Array[Byte], metadata: RecordBatchMetadata, records: Vector[EncodedRecord]): Array[Byte] =
+    val plain = records.iterator.flatMap(_.bytes).toArray
+    val payload = if metadata.compressionType == 0 then plain else compress(plain, metadata.compressionType)
+    val rebuilt = Arrays.copyOf(original, MinimumSize + payload.length)
+    System.arraycopy(payload, 0, rebuilt, MinimumSize, payload.length)
+    val buffer = ByteBuffer.wrap(rebuilt).order(ByteOrder.BIG_ENDIAN)
+    buffer.putInt(8, rebuilt.length - 12)
+    buffer.putInt(57, records.size)
+    rewriteCrc(rebuilt)
+    val rebuiltMetadata = RecordBatch.metadata(rebuilt)
+    val decodedCount = decodedRecords(rebuilt, rebuiltMetadata).fold(-1)(_.size)
+    if decodedCount != records.size then
+      throw CorruptRecordException(s"rewritten record count $decodedCount does not match ${records.size}")
+    rebuilt
+
+  private def compress(value: Array[Byte], codec: Int): Array[Byte] =
+    val output = ByteArrayOutputStream()
+    val compressed: OutputStream = codec match
+      case 1 => GZIPOutputStream(output)
+      case 2 => SnappyOutputStream(output)
+      case 3 => LZ4FrameOutputStream(output)
+      case 4 => ZstdOutputStreamNoFinalizer(output)
+      case _ => throw CorruptRecordException(s"unsupported record compression type: $codec")
+    try compressed.write(value)
+    finally compressed.close()
+    output.toByteArray

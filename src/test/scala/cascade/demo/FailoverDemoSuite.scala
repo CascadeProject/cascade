@@ -1,7 +1,8 @@
 package cascade.demo
 
-import java.nio.file.Path
 import munit.FunSuite
+
+import java.nio.file.Path
 
 final class FailoverDemoSuite extends FunSuite:
   test("configuration exposes every reproducibility input") {

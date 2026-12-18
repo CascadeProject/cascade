@@ -1,8 +1,9 @@
 package cascade.qualification
 
+import munit.FunSuite
+
 import java.nio.file.Files
 import java.time.Instant
-import munit.FunSuite
 
 final class AdjacentImageRollingReportSuite extends FunSuite:
   private val baseline = ReleaseImage("cascade:1.14.0", "sha256:" + "a" * 64, "1.14.0", "b" * 40, "time")

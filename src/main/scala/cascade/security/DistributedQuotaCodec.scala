@@ -40,9 +40,9 @@ object DistributedQuotaCodec:
   def encodeResult(value: ClusterQuotaResult): Array[Byte] =
     val writer = ByteWriter().writeShort(value.errorCode).writeLong(value.controllerTerm)
     value.decision match
-      case None                                  => writer.writeByte(NoDecision).writeLong(0L)
-      case Some(QuotaDecision.Allowed)           => writer.writeByte(Allowed).writeLong(0L)
-      case Some(QuotaDecision.Throttle(delay))   => writer.writeByte(Throttle).writeLong(delay)
+      case None => writer.writeByte(NoDecision).writeLong(0L)
+      case Some(QuotaDecision.Allowed) => writer.writeByte(Allowed).writeLong(0L)
+      case Some(QuotaDecision.Throttle(delay)) => writer.writeByte(Throttle).writeLong(delay)
       case Some(QuotaDecision.Rejected(required)) => writer.writeByte(Rejected).writeLong(required)
     writer.result()
 

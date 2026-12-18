@@ -1,15 +1,34 @@
 package cascade
 
-import java.nio.{ByteBuffer, ByteOrder}
-import java.io.{ByteArrayOutputStream, OutputStream}
-import java.util.zip.GZIPOutputStream
 import cascade.storage.RecordBatch
-import org.xerial.snappy.SnappyOutputStream
-import net.jpountz.lz4.LZ4FrameOutputStream
 import com.github.luben.zstd.ZstdOutputStreamNoFinalizer
+import net.jpountz.lz4.LZ4FrameOutputStream
+import org.xerial.snappy.SnappyOutputStream
+
+import java.io.{ByteArrayOutputStream, OutputStream}
+import java.nio.{ByteBuffer, ByteOrder}
+import java.util.zip.GZIPOutputStream
 
 object TestRecordBatch:
-  final case class Record(key: Option[Array[Byte]], value: Option[Array[Byte]], timestamp: Long)
+  def producer(
+                producerId: Long,
+                producerEpoch: Short,
+                baseSequence: Int,
+                transactional: Boolean = false,
+                recordCount: Int = 1,
+                totalBytes: Int = 61
+              ): Array[Byte] =
+    require(recordCount > 0, "producer batch must contain records")
+    val batch = single(totalBytes = totalBytes)
+    val buffer = ByteBuffer.wrap(batch).order(ByteOrder.BIG_ENDIAN)
+    buffer.putShort(21, (if transactional then 0x10 else 0).toShort)
+    buffer.putInt(23, recordCount - 1)
+    buffer.putLong(43, producerId)
+    buffer.putShort(51, producerEpoch)
+    buffer.putInt(53, baseSequence)
+    buffer.putInt(57, recordCount)
+    RecordBatch.rewriteCrc(batch)
+    batch
 
   def single(offset: Long = 0L, totalBytes: Int = 61): Array[Byte] =
     require(totalBytes >= 61, "record batch must contain the complete magic-v2 header")
@@ -31,23 +50,25 @@ object TestRecordBatch:
     RecordBatch.rewriteCrc(batch)
     batch
 
-  def producer(
-      producerId: Long,
-      producerEpoch: Short,
-      baseSequence: Int,
-      transactional: Boolean = false,
-      recordCount: Int = 1,
-      totalBytes: Int = 61
-  ): Array[Byte] =
-    require(recordCount > 0, "producer batch must contain records")
-    val batch = single(totalBytes = totalBytes)
+  def keyedProducer(
+                     records: Vector[Record],
+                     producerId: Long,
+                     producerEpoch: Short,
+                     baseSequence: Int,
+                     transactional: Boolean = false,
+                     control: Boolean = false,
+                     baseOffset: Long = 0L
+                   ): Array[Byte] =
+    require(producerId >= 0L, "producer ID must be non-negative")
+    require(producerEpoch >= 0, "producer epoch must be non-negative")
+    require(baseSequence >= 0, "base sequence must be non-negative")
+    val batch = keyed(records, baseOffset)
     val buffer = ByteBuffer.wrap(batch).order(ByteOrder.BIG_ENDIAN)
-    buffer.putShort(21, (if transactional then 0x10 else 0).toShort)
-    buffer.putInt(23, recordCount - 1)
+    val flags = (if transactional then 0x10 else 0) | (if control then 0x20 else 0)
+    buffer.putShort(21, (buffer.getShort(21) | flags).toShort)
     buffer.putLong(43, producerId)
     buffer.putShort(51, producerEpoch)
     buffer.putInt(53, baseSequence)
-    buffer.putInt(57, recordCount)
     RecordBatch.rewriteCrc(batch)
     batch
 
@@ -82,28 +103,6 @@ object TestRecordBatch:
     buffer.putInt(records.size)
     buffer.put(encoded)
     val batch = buffer.array()
-    RecordBatch.rewriteCrc(batch)
-    batch
-
-  def keyedProducer(
-      records: Vector[Record],
-      producerId: Long,
-      producerEpoch: Short,
-      baseSequence: Int,
-      transactional: Boolean = false,
-      control: Boolean = false,
-      baseOffset: Long = 0L
-  ): Array[Byte] =
-    require(producerId >= 0L, "producer ID must be non-negative")
-    require(producerEpoch >= 0, "producer epoch must be non-negative")
-    require(baseSequence >= 0, "base sequence must be non-negative")
-    val batch = keyed(records, baseOffset)
-    val buffer = ByteBuffer.wrap(batch).order(ByteOrder.BIG_ENDIAN)
-    val flags = (if transactional then 0x10 else 0) | (if control then 0x20 else 0)
-    buffer.putShort(21, (buffer.getShort(21) | flags).toShort)
-    buffer.putLong(43, producerId)
-    buffer.putShort(51, producerEpoch)
-    buffer.putInt(53, baseSequence)
     RecordBatch.rewriteCrc(batch)
     batch
 
@@ -147,3 +146,5 @@ object TestRecordBatch:
       remaining >>>= 7
     bytes += remaining.toByte
     bytes.result()
+
+  final case class Record(key: Option[Array[Byte]], value: Option[Array[Byte]], timestamp: Long)

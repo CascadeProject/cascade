@@ -30,7 +30,7 @@ jobs:
           node scripts/validate-release-metadata.mjs --git-ref "$GITHUB_REF"
           node scripts/validate-api-matrix.mjs
           node scripts/validate-client-matrices.mjs
-      - name: Unit, integration, and end-to-end tests
+      - name: Check Scala initialization and run unit, integration, and end-to-end tests
         run: |
           chmod +x sbt
           ./sbt clean coverage test coverageReport
@@ -165,7 +165,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        baseline: ["1.0.0", "format9", "format10", "format11"]
+        baseline: [ "1.0.0", "format9", "format10", "format11" ]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

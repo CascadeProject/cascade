@@ -1,7 +1,8 @@
 package cascade.qualification
 
-import java.time.Duration
 import munit.FunSuite
+
+import java.time.Duration
 
 final class DockerCliSuite extends FunSuite:
   test("Docker CLI preserves argument boundaries and returns output") {

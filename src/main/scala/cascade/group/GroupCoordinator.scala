@@ -1,47 +1,51 @@
 package cascade.group
 
 import cascade.concurrent.IoLock
-
 import cascade.coordinator.{CoordinatorCheckpoint, CoordinatorReadMetrics}
 import cascade.protocol.Errors
+
 import java.nio.file.Path
 import java.util.UUID
-import java.util.concurrent.{Executors, ScheduledExecutorService, TimeUnit}
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.{Executors, ScheduledExecutorService, TimeUnit}
 import java.util.regex.{Pattern, PatternSyntaxException}
 import scala.collection.mutable
 
 final case class GroupProtocol(name: String, metadata: Array[Byte])
+
 final case class JoinGroupCommand(
-    groupId: String,
-    sessionTimeoutMillis: Int,
-    rebalanceTimeoutMillis: Int,
-    memberId: String,
-    groupInstanceId: Option[String],
-    protocolType: String,
-    protocols: Vector[GroupProtocol],
-    clientId: String
-)
+                                   groupId: String,
+                                   sessionTimeoutMillis: Int,
+                                   rebalanceTimeoutMillis: Int,
+                                   memberId: String,
+                                   groupInstanceId: Option[String],
+                                   protocolType: String,
+                                   protocols: Vector[GroupProtocol],
+                                   clientId: String
+                                 )
+
 final case class JoinedMember(memberId: String, groupInstanceId: Option[String], metadata: Array[Byte])
+
 final case class JoinGroupResult(
-    errorCode: Short,
-    generationId: Int,
-    protocolName: String,
-    leaderId: String,
-    memberId: String,
-    members: Vector[JoinedMember]
-)
+                                  errorCode: Short,
+                                  generationId: Int,
+                                  protocolName: String,
+                                  leaderId: String,
+                                  memberId: String,
+                                  members: Vector[JoinedMember]
+                                )
+
 final case class SyncGroupResult(errorCode: Short, assignment: Array[Byte])
 
 private final class GroupMember(
-    val memberId: String,
-    var groupInstanceId: Option[String],
-    var sessionTimeoutMillis: Int,
-    var rebalanceTimeoutMillis: Int,
-    var protocols: Vector[GroupProtocol],
-    var clientId: String,
-    var lastHeartbeatMillis: Long
-):
+                                 val memberId: String,
+                                 var groupInstanceId: Option[String],
+                                 var sessionTimeoutMillis: Int,
+                                 var rebalanceTimeoutMillis: Int,
+                                 var protocols: Vector[GroupProtocol],
+                                 var clientId: String,
+                                 var lastHeartbeatMillis: Long
+                               ):
   var assignment: Array[Byte] = Array.emptyByteArray
 
 private final class ManagedGroup:
@@ -57,31 +61,31 @@ private final class ManagedGroup:
 
 /** Classic group coordinator with snapshot installation and durable local offsets. */
 final class GroupCoordinator(
-    offsetPath: Path,
-    stateLock: IoLock = IoLock(),
-    durableLocal: Boolean = true,
-    scheduleExpiration: Boolean = true,
-    offsetRetentionMillis: Long = -1L,
-    journalCompactionBytes: Long = Long.MaxValue,
-    readMetrics: CoordinatorReadMetrics = CoordinatorReadMetrics()
-) extends AutoCloseable:
+                              offsetPath: Path,
+                              stateLock: IoLock = IoLock(),
+                              durableLocal: Boolean = true,
+                              scheduleExpiration: Boolean = true,
+                              offsetRetentionMillis: Long = -1L,
+                              journalCompactionBytes: Long = Long.MaxValue,
+                              readMetrics: CoordinatorReadMetrics = CoordinatorReadMetrics()
+                            ) extends AutoCloseable:
   require(offsetRetentionMillis == -1L || offsetRetentionMillis > 0L, "offset retention must be -1 or positive")
   require(journalCompactionBytes >= 1024L, "offset journal compaction threshold must be at least 1 KiB")
   private val EmptyAssignment = Array.emptyByteArray
   private val closed = AtomicBoolean(false)
-  private var stopping = false
   private val groups = mutable.HashMap.empty[String, ManagedGroup]
   private val consumerGroups = mutable.HashMap.empty[String, ManagedConsumerGroup]
-  private var expirationOwners = Set.empty[String]
   private val offsets = OffsetStore(offsetPath)
+  private val expirationExecutor: Option[ScheduledExecutorService] = Option.when(scheduleExpiration) {
+    Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("cascade-group-expirer").factory())
+  }
+  private var stopping = false
+  private var expirationOwners = Set.empty[String]
   private var stateVersion = 0L
   private var checkpoint: CoordinatorCheckpoint = CoordinatorCheckpoint.Local
   @volatile private var checkpointImage = snapshotImage()
   @volatile private var acknowledgedImage = checkpointImage
   @volatile private var acknowledgedAdmin = GroupAdminReadView.from(checkpointImage)
-  private val expirationExecutor: Option[ScheduledExecutorService] = Option.when(scheduleExpiration) {
-    Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().daemon().name("cascade-group-expirer").factory())
-  }
   expirationExecutor.foreach(_.scheduleWithFixedDelay(() => expireNow(), 1L, 1L, TimeUnit.SECONDS): Unit)
 
   def attachCheckpoint(value: CoordinatorCheckpoint): Unit = stateLock.exclusive {
@@ -90,97 +94,17 @@ final class GroupCoordinator(
 
   def snapshotBytes: Array[Byte] = stateLock.exclusive(GroupCodec.encode(snapshotImage()))
 
-  /** Detached current image for tests, administration, and explicit state transfer. */
-  private[cascade] def image: GroupImage = stateLock.exclusive(snapshotImage())
-
-  /** Lock-free immutable image captured immediately before the current checkpoint. */
-  private[cascade] def stagedImage: GroupImage = checkpointImage
-
-  /** The staged and last-acknowledged images for isolating one in-flight group mutation. */
-  private[cascade] def stagedImages: (GroupImage, GroupImage) = checkpointImage -> acknowledgedImage
-
-  /** Resolve the newest distributed image only after this service's mutation lock is held. */
-  private[cascade] def installLatestImage(resolve: () => (GroupImage, Boolean)): Unit = stateLock.exclusive {
-    val (image, renewSessions) = resolve()
-    installImage(image, renewSessions)
-  }
-
-  private[cascade] def adminView: GroupAdminReadView = acknowledgedAdmin
-
-  private[cascade] def listGroups(states: Set[String]): Vector[GroupAdminDescription] =
-    val view = acknowledgedAdmin
-    val result = if states.isEmpty then view.groups else view.groups.filter(group => states(group.state))
-    readMetrics.recordGroupList(result.size)
-    result
-
-  private[cascade] def describeGroup(groupId: String): Option[GroupAdminDescription] =
-    val result = acknowledgedAdmin.get(groupId)
-    readMetrics.recordGroupDescribe(result.nonEmpty)
-    result
-
-  private[cascade] def describeConsumerGroup(groupId: String): Option[ConsumerGroupDescription] =
-    val image = acknowledgedImage
-    image.consumerGroups.find(_.groupId == groupId).map { group =>
-      val reconciling = group.members.exists(member => member.assignment != member.targetAssignment)
-      ConsumerGroupDescription(
-        group.groupId,
-        if group.members.isEmpty then "Empty" else if reconciling then "Reconciling" else "Stable",
-        group.groupEpoch,
-        group.assignmentEpoch,
-        group.members.headOption.map(_.serverAssignor).getOrElse(""),
-        group.members.map { member =>
-          ConsumerGroupDescriptionMember(
-            member.memberId,
-            member.instanceId,
-            member.rackId,
-            member.memberEpoch,
-            member.clientId,
-            member.clientHost,
-            member.subscriptions,
-            member.subscribedTopicRegex,
-            member.assignment,
-            member.targetAssignment
-          )
-        }
-      )
-    }
-
-  private[cascade] def deleteGroup(groupId: String, admission: () => Short): Short = stateLock.exclusive {
-    def complete(error: Short): Short =
-      readMetrics.recordGroupDelete(error == Errors.None)
-      error
-    val gate = admission()
-    if gate != Errors.None then return complete(gate)
-    if groupId.isEmpty then return complete(Errors.InvalidGroupId)
-    val activeClassic = groups.get(groupId).exists(group =>
-      group.phase != GroupStatus.Empty || group.members.nonEmpty || group.pendingMemberIds.nonEmpty
-    )
-    val activeConsumer = consumerGroups.get(groupId).exists(_.members.nonEmpty)
-    if activeClassic || activeConsumer then return complete(Errors.NonEmptyGroup)
-    val exists = groups.contains(groupId) || consumerGroups.contains(groupId) || offsets.entries.exists(_.key.groupId == groupId)
-    if !exists then return complete(Errors.GroupIdNotFound)
-
-    groups.remove(groupId): Unit
-    consumerGroups.remove(groupId): Unit
-    offsets.removeGroup(groupId, durableLocal, publish = false)
-    complete(if checkpointState() then Errors.None else Errors.CoordinatorNotAvailable)
-  }
-
   def installSnapshot(bytes: Vector[Byte]): Unit = stateLock.exclusive {
     installImage(if bytes.isEmpty then GroupImage.Empty else GroupCodec.decode(bytes.toArray), renewSessions = true)
   }
 
-  private[cascade] def installCommittedImage(image: GroupImage, renewSessions: Boolean): Unit = stateLock.exclusive {
-    installImage(image, renewSessions)
-  }
-
   /** KIP-848-style server-side membership and assignment, without the classic join/sync barrier. */
   def consumerHeartbeat(
-      command: ConsumerHeartbeatCommand,
-      partitionCount: String => Int,
-      topicNames: () => Vector[String] = () => Vector.empty,
-      heartbeatIntervalMillis: Int = 5000
-  ): ConsumerHeartbeatResult = stateLock.exclusive {
+                         command: ConsumerHeartbeatCommand,
+                         partitionCount: String => Int,
+                         topicNames: () => Vector[String] = () => Vector.empty,
+                         heartbeatIntervalMillis: Int = 5000
+                       ): ConsumerHeartbeatResult = stateLock.exclusive {
     def failure(code: Short, message: String, epoch: Int = command.memberEpoch): ConsumerHeartbeatResult =
       ConsumerHeartbeatResult(code, Some(message), Option(command.memberId).filter(_.nonEmpty), epoch, heartbeatIntervalMillis, None)
 
@@ -226,7 +150,7 @@ final class GroupCoordinator(
     val joining = command.memberEpoch == 0
     if joining then
       if command.rebalanceTimeoutMillis <= 0 || (command.subscribedTopicNames.isEmpty && requestedPattern.isEmpty) ||
-          command.ownedPartitions.forall(_.nonEmpty)
+        command.ownedPartitions.forall(_.nonEmpty)
       then return failure(Errors.InvalidRequest, "initial heartbeat requires timeout, subscription, and an empty owned assignment")
       if staticMember.exists(_.memberId != command.memberId) then
         return failure(Errors.UnreleasedInstanceId, "consumer instance is owned by another member")
@@ -323,6 +247,40 @@ final class GroupCoordinator(
           )
   }
 
+  private def newMemberId(clientId: String): String =
+    val prefix = if clientId.isEmpty then "consumer" else clientId
+    s"$prefix-${UUID.randomUUID()}"
+
+  private def reconcileConsumerAssignment(
+                                           group: ManagedConsumerGroup,
+                                           member: ConsumerMember,
+                                           reportedOwned: Vector[ConsumerTopicPartitions]
+                                         ): Vector[ConsumerTopicPartitions] =
+    val previouslyGranted = assignmentKeys(member.assignment)
+    val owned = assignmentKeys(reportedOwned).intersect(previouslyGranted)
+    val occupied = group.members.valuesIterator
+      .filterNot(_ eq member)
+      .flatMap(other => assignmentKeys(other.assignment))
+      .toSet
+    val target = assignmentKeys(member.targetAssignment)
+    val granted = target.filterNot(occupied).toSet ++ owned.intersect(target)
+    val byTopic = granted.groupBy(_._1).toVector.sortBy(value => (value._1.mostSignificantBits, value._1.leastSignificantBits))
+      .map { case (topicId, values) => ConsumerTopicPartitions(topicId, values.map(_._2).toVector.sorted) }
+    member.assignment = byTopic
+    byTopic
+
+  private def assignmentKeys(values: Vector[ConsumerTopicPartitions]): Set[(ConsumerTopicId, Int)] =
+    values.iterator.flatMap(topic => topic.partitions.iterator.map(topic.topicId -> _)).toSet
+
+  private def ownedMatches(
+                            owned: Option[Vector[ConsumerTopicPartitions]],
+                            assigned: Vector[ConsumerTopicPartitions]
+                          ): Boolean = owned.exists(_.sortBy(value => (value.topicId.mostSignificantBits, value.topicId.leastSignificantBits)) ==
+    assigned.sortBy(value => (value.topicId.mostSignificantBits, value.topicId.leastSignificantBits)))
+
+  private def matchingTopics(pattern: Pattern, topics: Vector[String]): Vector[String] =
+    topics.iterator.filter(topic => pattern.matcher(topic).matches()).toVector.distinct.sorted
+
   def join(command: JoinGroupCommand): JoinGroupResult = stateLock.exclusive {
     if stopping then return joinError(Errors.CoordinatorNotAvailable, command.memberId)
     if command.groupId.isEmpty then return joinError(Errors.InvalidGroupId, command.memberId)
@@ -406,19 +364,19 @@ final class GroupCoordinator(
   }
 
   def sync(
-      groupId: String,
-      generationId: Int,
-      memberId: String,
-      assignments: Vector[(String, Array[Byte])]
-  ): SyncGroupResult = sync(groupId, generationId, memberId, None, assignments)
+            groupId: String,
+            generationId: Int,
+            memberId: String,
+            assignments: Vector[(String, Array[Byte])]
+          ): SyncGroupResult = sync(groupId, generationId, memberId, None, assignments)
 
   def sync(
-      groupId: String,
-      generationId: Int,
-      memberId: String,
-      groupInstanceId: Option[String],
-      assignments: Vector[(String, Array[Byte])]
-  ): SyncGroupResult = stateLock.exclusive {
+            groupId: String,
+            generationId: Int,
+            memberId: String,
+            groupInstanceId: Option[String],
+            assignments: Vector[(String, Array[Byte])]
+          ): SyncGroupResult = stateLock.exclusive {
     if stopping then return SyncGroupResult(Errors.CoordinatorNotAvailable, EmptyAssignment)
     groups.get(groupId) match
       case None => SyncGroupResult(Errors.UnknownMemberId, EmptyAssignment)
@@ -448,8 +406,14 @@ final class GroupCoordinator(
                 member.lastHeartbeatMillis = System.currentTimeMillis()
                 SyncGroupResult(Errors.None, member.assignment)
               case Some(_) => SyncGroupResult(Errors.RebalanceInProgress, EmptyAssignment)
-              case None    => SyncGroupResult(Errors.UnknownMemberId, EmptyAssignment)
+              case None => SyncGroupResult(Errors.UnknownMemberId, EmptyAssignment)
   }
+
+  private def awaitSync(group: ManagedGroup, memberId: String): Unit =
+    var remainingMillis = group.rebalanceDeadlineMillis - System.currentTimeMillis()
+    while !stopping && group.phase == GroupStatus.CompletingRebalance && group.members.contains(memberId) && remainingMillis > 0L do
+      stateLock.awaitChange(math.max(1L, remainingMillis))
+      remainingMillis = group.rebalanceDeadlineMillis - System.currentTimeMillis()
 
   def heartbeat(groupId: String, generationId: Int, memberId: String, groupInstanceId: Option[String] = None): Short = stateLock.exclusive {
     groups.get(groupId) match
@@ -462,6 +426,20 @@ final class GroupCoordinator(
             group.members(memberId).lastHeartbeatMillis = System.currentTimeMillis()
             Errors.None
   }
+
+  private def validateMember(
+                              group: ManagedGroup,
+                              generationId: Int,
+                              memberId: String,
+                              groupInstanceId: Option[String]
+                            ): Short =
+    group.members.get(memberId) match
+      case None if groupInstanceId.exists(instance => group.members.valuesIterator.exists(_.groupInstanceId.contains(instance))) =>
+        Errors.FencedInstanceId
+      case None => Errors.UnknownMemberId
+      case Some(member) if member.groupInstanceId != groupInstanceId => Errors.FencedInstanceId
+      case Some(_) if generationId != group.generationId => Errors.IllegalGeneration
+      case Some(_) => Errors.None
 
   def leave(groupId: String, memberId: String): Short = stateLock.exclusive {
     groups.get(groupId) match
@@ -477,42 +455,48 @@ final class GroupCoordinator(
         if checkpointState() then Errors.None else Errors.CoordinatorNotAvailable
   }
 
-  def commitOffsets(
-      groupId: String,
-      generationId: Int,
-      memberId: String,
-      values: Vector[OffsetCommitValue]
-  ): Short = commitOffsets(groupId, generationId, memberId, None, values)
+  private def completeJoin(group: ManagedGroup): Unit =
+    if group.members.isEmpty then resetEmpty(group)
+    else
+      group.generationId = Math.addExact(group.generationId, 1)
+      if !group.members.contains(group.leaderId) then group.leaderId = group.members.head._1
+      group.protocolName = commonProtocol(group.members.valuesIterator.toVector).getOrElse("")
+      group.phase = GroupStatus.CompletingRebalance
+      stateLock.signalChange()
+
+  private def commonProtocol(members: Vector[GroupMember]): Option[String] =
+    members.headOption.flatMap { leader =>
+      leader.protocols.iterator.map(_.name).find(name => members.forall(_.protocols.exists(_.name == name)))
+    }
+
+  private def beginRebalance(group: ManagedGroup, now: Long): Unit =
+    group.phase = GroupStatus.PreparingRebalance
+    group.joined.clear()
+    group.members.valuesIterator.foreach(_.assignment = EmptyAssignment)
+    val timeoutMillis = group.members.valuesIterator.map(_.rebalanceTimeoutMillis.toLong).maxOption.getOrElse(1000L)
+    group.rebalanceDeadlineMillis = now + timeoutMillis
+    stateLock.signalChange()
 
   def commitOffsets(
-      groupId: String,
-      generationId: Int,
-      memberId: String,
-      groupInstanceId: Option[String],
-      values: Vector[OffsetCommitValue]
-  ): Short = commitOffsetBatch(Vector(OffsetCommitCommand(groupId, generationId, memberId, groupInstanceId, values))).head
+                     groupId: String,
+                     generationId: Int,
+                     memberId: String,
+                     values: Vector[OffsetCommitValue]
+                   ): Short = commitOffsets(groupId, generationId, memberId, None, values)
 
-  /** Validates a classic or consumer-protocol member without mutating its committed offsets. */
-  private[cascade] def validateOffsetCommit(
-      groupId: String,
-      generationId: Int,
-      memberId: String,
-      groupInstanceId: Option[String]
-  ): Short = stateLock.exclusive {
-    if groupId.isEmpty then Errors.InvalidGroupId
-    else if generationId < 0 then Errors.None
-    else consumerGroups.get(groupId) match
-      case Some(_) => validateConsumerOffsetRequest(groupId, Option(memberId).filter(_.nonEmpty), generationId)
-      case None => groups.get(groupId)
-        .map(validateMember(_, generationId, memberId, groupInstanceId))
-        .getOrElse(Errors.UnknownMemberId)
-  }
+  def commitOffsets(
+                     groupId: String,
+                     generationId: Int,
+                     memberId: String,
+                     groupInstanceId: Option[String],
+                     values: Vector[OffsetCommitValue]
+                   ): Short = commitOffsetBatch(Vector(OffsetCommitCommand(groupId, generationId, memberId, groupInstanceId, values))).head
 
   /** One validation/staging/publication boundary; a failed quorum rolls back every accepted command. */
   private[cascade] def commitOffsetBatch(
-      commands: Vector[OffsetCommitCommand],
-      admission: Int => Short = _ => Errors.None
-  ): Vector[Short] = stateLock.exclusive {
+                                          commands: Vector[OffsetCommitCommand],
+                                          admission: Int => Short = _ => Errors.None
+                                        ): Vector[Short] = stateLock.exclusive {
     val results = commands.zipWithIndex.map { (command, index) =>
       val gate = admission(index)
       if gate != Errors.None then gate
@@ -531,6 +515,35 @@ final class GroupCoordinator(
     results
   }
 
+  /** Validates a classic or consumer-protocol member without mutating its committed offsets. */
+  private[cascade] def validateOffsetCommit(
+                                             groupId: String,
+                                             generationId: Int,
+                                             memberId: String,
+                                             groupInstanceId: Option[String]
+                                           ): Short = stateLock.exclusive {
+    if groupId.isEmpty then Errors.InvalidGroupId
+    else if generationId < 0 then Errors.None
+    else consumerGroups.get(groupId) match
+      case Some(_) => validateConsumerOffsetRequest(groupId, Option(memberId).filter(_.nonEmpty), generationId)
+      case None => groups.get(groupId)
+        .map(validateMember(_, generationId, memberId, groupInstanceId))
+        .getOrElse(Errors.UnknownMemberId)
+  }
+
+  private[cascade] def validateConsumerOffsetRequest(
+                                                      groupId: String,
+                                                      memberId: Option[String],
+                                                      memberEpoch: Int
+                                                    ): Short =
+    val image = acknowledgedImage
+    image.consumerGroups.find(_.groupId == groupId) match
+      case None => Errors.None
+      case Some(group) => memberId.flatMap(id => group.members.find(_.memberId == id)) match
+        case None => Errors.UnknownMemberId
+        case Some(member) if memberEpoch != member.memberEpoch => Errors.StaleMemberEpoch
+        case Some(_) => Errors.None
+
   def fetchOffset(key: GroupOffsetKey): Option[CommittedOffset] =
     val value = offsets.get(key)
     readMetrics.recordOffsets(value.size)
@@ -541,90 +554,16 @@ final class GroupCoordinator(
     readMetrics.recordOffsets(values.size)
     values
 
-  /** Capture readiness and values once; response encoding must not recheck a changing readiness flag. */
-  private[cascade] def readOffsets(
-      groupId: String,
-      requested: Option[Vector[GroupOffsetKey]],
-      admission: () => Short
-  ): (Short, Vector[(GroupOffsetKey, CommittedOffset)]) = {
-    val error = admission()
-    val view = offsets.acknowledgedView
-    val values =
-      if error != Errors.None then Vector.empty
-      else requested match
-        case Some(keys) => keys.flatMap(key => view.get(key).map(key -> _))
-        case None => view.all(groupId)
-    readMetrics.recordOffsets(values.size)
-    (error, values)
-  }
-
-  private[cascade] def validateConsumerOffsetRequest(
-      groupId: String,
-      memberId: Option[String],
-      memberEpoch: Int
-  ): Short =
-    val image = acknowledgedImage
-    image.consumerGroups.find(_.groupId == groupId) match
-      case None => Errors.None
-      case Some(group) => memberId.flatMap(id => group.members.find(_.memberId == id)) match
-        case None => Errors.UnknownMemberId
-        case Some(member) if memberEpoch != member.memberEpoch => Errors.StaleMemberEpoch
-        case Some(_) => Errors.None
-
-  /** Holds the group mutation boundary while a transaction publishes its combined coordinator checkpoint. */
-  private[cascade] def commitReplicatedOffsets(values: Vector[OffsetCommitValue])(operation: => Boolean): Boolean = stateLock.exclusive {
-    offsets.commit(values, durableLocal, publish = false)
-    stateVersion = Math.addExact(stateVersion, 1L)
-    checkpointImage = snapshotImage()
-    var committed = false
-    try
-      committed = operation
-      if committed then
-        offsets.publishAcknowledged()
-        acknowledgedImage = checkpointImage
-        acknowledgedAdmin = GroupAdminReadView.from(checkpointImage)
-      committed
-    finally
-      if !committed then installImage(acknowledgedImage, renewSessions = false)
-  }
-
-  private[cascade] def deleteOffsets(
-      groupId: String,
-      keys: Vector[GroupOffsetKey],
-      admission: () => Short
-  ): OffsetDeleteResult = stateLock.exclusive {
-    val gate = admission()
-    if gate != Errors.None then return OffsetDeleteResult(gate, Map.empty)
-    if groupId.isEmpty then return OffsetDeleteResult(Errors.InvalidGroupId, Map.empty)
-    val hasOffsets = offsets.entries.exists(_.key.groupId == groupId)
-    if !groups.contains(groupId) && !consumerGroups.contains(groupId) && !hasOffsets then
-      return OffsetDeleteResult(Errors.GroupIdNotFound, Map.empty)
-
-    val activeClassic = groups.get(groupId).exists(_.members.nonEmpty)
-    val subscribedTopics = consumerGroups.get(groupId).toVector
-      .flatMap(_.members.valuesIterator.flatMap(_.subscriptions)).toSet
-    val partitionErrors = keys.distinct.map { key =>
-      val error =
-        if activeClassic || subscribedTopics(key.topic) then Errors.GroupSubscribedToTopic
-        else Errors.None
-      key -> error
-    }.toMap
-    val removable = partitionErrors.collect { case (key, Errors.None) => key }.toVector
-    val removed = offsets.remove(removable, durableLocal, publish = false)
-    if removed.nonEmpty && !checkpointState() then OffsetDeleteResult(Errors.CoordinatorNotAvailable, Map.empty)
-    else OffsetDeleteResult(Errors.None, partitionErrors)
-  }
-
-  private[cascade] def stopRebalances(): Unit = stateLock.exclusive {
-    stopping = true
-    stateLock.signalChange()
-  }
-
   override def close(): Unit =
     if closed.compareAndSet(false, true) then
       stopRebalances()
       expirationExecutor.foreach(_.close())
       offsets.close()
+
+  private[cascade] def stopRebalances(): Unit = stateLock.exclusive {
+    stopping = true
+    stateLock.signalChange()
+  }
 
   private def successfulJoin(group: ManagedGroup, member: GroupMember): JoinGroupResult =
     val members =
@@ -639,23 +578,6 @@ final class GroupCoordinator(
   private def joinError(error: Short, memberId: String): JoinGroupResult =
     JoinGroupResult(error, -1, "", "", memberId, Vector.empty)
 
-  private def beginRebalance(group: ManagedGroup, now: Long): Unit =
-    group.phase = GroupStatus.PreparingRebalance
-    group.joined.clear()
-    group.members.valuesIterator.foreach(_.assignment = EmptyAssignment)
-    val timeoutMillis = group.members.valuesIterator.map(_.rebalanceTimeoutMillis.toLong).maxOption.getOrElse(1000L)
-    group.rebalanceDeadlineMillis = now + timeoutMillis
-    stateLock.signalChange()
-
-  private def completeJoin(group: ManagedGroup): Unit =
-    if group.members.isEmpty then resetEmpty(group)
-    else
-      group.generationId = Math.addExact(group.generationId, 1)
-      if !group.members.contains(group.leaderId) then group.leaderId = group.members.head._1
-      group.protocolName = commonProtocol(group.members.valuesIterator.toVector).getOrElse("")
-      group.phase = GroupStatus.CompletingRebalance
-      stateLock.signalChange()
-
   private def awaitJoin(group: ManagedGroup, memberId: String): Unit =
     var remainingMillis = group.rebalanceDeadlineMillis - System.currentTimeMillis()
     while !stopping && group.phase == GroupStatus.PreparingRebalance && group.members.contains(memberId) && remainingMillis > 0L do
@@ -665,104 +587,8 @@ final class GroupCoordinator(
       group.members.keysIterator.filterNot(group.joined.contains).toVector.foreach(group.members.remove)
       completeJoin(group)
 
-  private def awaitSync(group: ManagedGroup, memberId: String): Unit =
-    var remainingMillis = group.rebalanceDeadlineMillis - System.currentTimeMillis()
-    while !stopping && group.phase == GroupStatus.CompletingRebalance && group.members.contains(memberId) && remainingMillis > 0L do
-      stateLock.awaitChange(math.max(1L, remainingMillis))
-      remainingMillis = group.rebalanceDeadlineMillis - System.currentTimeMillis()
-
-  private def validateMember(
-      group: ManagedGroup,
-      generationId: Int,
-      memberId: String,
-      groupInstanceId: Option[String]
-  ): Short =
-    group.members.get(memberId) match
-      case None if groupInstanceId.exists(instance => group.members.valuesIterator.exists(_.groupInstanceId.contains(instance))) =>
-        Errors.FencedInstanceId
-      case None => Errors.UnknownMemberId
-      case Some(member) if member.groupInstanceId != groupInstanceId => Errors.FencedInstanceId
-      case Some(_) if generationId != group.generationId => Errors.IllegalGeneration
-      case Some(_) => Errors.None
-
-  private def commonProtocol(members: Vector[GroupMember]): Option[String] =
-    members.headOption.flatMap { leader =>
-      leader.protocols.iterator.map(_.name).find(name => members.forall(_.protocols.exists(_.name == name)))
-    }
-
-  /** Routing ownership, not image readiness, defines acquisition of a fresh session lease. */
-  private[cascade] def expireOwned(nowMillis: Long, assigned: String => Boolean, ready: String => Boolean): Unit = stateLock.exclusive {
-    val owned = (groups.keySet ++ consumerGroups.keySet).iterator.filter(assigned).toSet
-    (owned -- expirationOwners).foreach { id =>
-      groups.get(id).foreach(_.members.valuesIterator.foreach(member => member.lastHeartbeatMillis = nowMillis))
-      consumerGroups.get(id).foreach(_.members.valuesIterator.foreach(member => member.lastHeartbeatMillis = nowMillis))
-    }
-    expirationOwners = owned
-    expireNow(nowMillis, id => assigned(id) && ready(id))
-  }
-
-  def expireNow(nowMillis: Long = System.currentTimeMillis(), eligible: String => Boolean = _ => true): Unit = stateLock.exclusive {
-    val now = nowMillis
-    var changed = false
-    groups.iterator.filter(entry => eligible(entry._1)).foreach { case (_, group) =>
-      val pendingBefore = group.pendingMemberIds.size
-      removeExpiredPendingIds(group, now)
-      changed ||= group.pendingMemberIds.size != pendingBefore
-      if group.phase == GroupStatus.Stable then
-        val expired = group.members.valuesIterator
-          .filter(member => now - member.lastHeartbeatMillis >= member.sessionTimeoutMillis.toLong)
-          .map(_.memberId)
-          .toVector
-        if expired.nonEmpty then
-          changed = true
-          expired.foreach(group.members.remove)
-          if group.members.isEmpty then resetEmpty(group) else beginRebalance(group, now)
-          stateLock.signalChange()
-    }
-    consumerGroups.iterator.filter(entry => eligible(entry._1)).foreach { case (_, group) =>
-      val expired = group.members.valuesIterator
-        .filter(member => now - member.lastHeartbeatMillis >= 45_000L)
-        .map(_.memberId)
-        .toVector
-      if expired.nonEmpty then
-        changed = true
-        expired.foreach(group.members.remove)
-        rebalanceConsumerGroup(group, _ => 0)
-    }
-    if offsetRetentionMillis > 0L then
-      val expiredOffsets = offsets.expireBefore(
-        now - offsetRetentionMillis,
-        durableLocal,
-        key => eligible(key.groupId),
-        publish = false
-      )
-      changed ||= expiredOffsets.nonEmpty
-    if changed then checkpointState(): Unit
-  }
-
-  private def removeExpiredPendingIds(group: ManagedGroup, now: Long): Unit =
-    group.pendingMemberIds.iterator.filter(_._2 <= now).map(_._1).toVector.foreach(group.pendingMemberIds.remove)
-
-  private def resetEmpty(group: ManagedGroup): Unit =
-    group.phase = GroupStatus.Empty
-    group.joined.clear()
-    group.leaderId = ""
-    group.protocolName = ""
-
-  private def newMemberId(clientId: String): String =
-    val prefix = if clientId.isEmpty then "consumer" else clientId
-    s"$prefix-${UUID.randomUUID()}"
-
-  private def checkpointState(): Boolean =
-    stateVersion = Math.addExact(stateVersion, 1L)
-    checkpointImage = snapshotImage()
-    val committed = checkpoint.commit()
-    if committed then
-      offsets.publishAcknowledged()
-      acknowledgedImage = checkpointImage
-      acknowledgedAdmin = GroupAdminReadView.from(checkpointImage)
-    else installImage(acknowledgedImage, renewSessions = false)
-    committed
+  /** Detached current image for tests, administration, and explicit state transfer. */
+  private[cascade] def image: GroupImage = stateLock.exclusive(snapshotImage())
 
   private def snapshotImage(): GroupImage =
     val storedGroups = groups.iterator.toVector.sortBy(_._1).map { case (groupId, group) =>
@@ -815,6 +641,91 @@ final class GroupCoordinator(
       )
     }
     GroupImage(stateVersion, storedGroups, offsets.entries, storedConsumers)
+
+  /** Lock-free immutable image captured immediately before the current checkpoint. */
+  private[cascade] def stagedImage: GroupImage = checkpointImage
+
+  /** The staged and last-acknowledged images for isolating one in-flight group mutation. */
+  private[cascade] def stagedImages: (GroupImage, GroupImage) = checkpointImage -> acknowledgedImage
+
+  /** Resolve the newest distributed image only after this service's mutation lock is held. */
+  private[cascade] def installLatestImage(resolve: () => (GroupImage, Boolean)): Unit = stateLock.exclusive {
+    val (image, renewSessions) = resolve()
+    installImage(image, renewSessions)
+  }
+
+  private[cascade] def adminView: GroupAdminReadView = acknowledgedAdmin
+
+  private[cascade] def listGroups(states: Set[String]): Vector[GroupAdminDescription] =
+    val view = acknowledgedAdmin
+    val result = if states.isEmpty then view.groups else view.groups.filter(group => states(group.state))
+    readMetrics.recordGroupList(result.size)
+    result
+
+  private[cascade] def describeGroup(groupId: String): Option[GroupAdminDescription] =
+    val result = acknowledgedAdmin.get(groupId)
+    readMetrics.recordGroupDescribe(result.nonEmpty)
+    result
+
+  private[cascade] def describeConsumerGroup(groupId: String): Option[ConsumerGroupDescription] =
+    val image = acknowledgedImage
+    image.consumerGroups.find(_.groupId == groupId).map { group =>
+      val reconciling = group.members.exists(member => member.assignment != member.targetAssignment)
+      ConsumerGroupDescription(
+        group.groupId,
+        if group.members.isEmpty then "Empty" else if reconciling then "Reconciling" else "Stable",
+        group.groupEpoch,
+        group.assignmentEpoch,
+        group.members.headOption.map(_.serverAssignor).getOrElse(""),
+        group.members.map { member =>
+          ConsumerGroupDescriptionMember(
+            member.memberId,
+            member.instanceId,
+            member.rackId,
+            member.memberEpoch,
+            member.clientId,
+            member.clientHost,
+            member.subscriptions,
+            member.subscribedTopicRegex,
+            member.assignment,
+            member.targetAssignment
+          )
+        }
+      )
+    }
+
+  private[cascade] def deleteGroup(groupId: String, admission: () => Short): Short = stateLock.exclusive {
+    def complete(error: Short): Short =
+      readMetrics.recordGroupDelete(error == Errors.None)
+      error
+
+    val gate = admission()
+    if gate != Errors.None then return complete(gate)
+    if groupId.isEmpty then return complete(Errors.InvalidGroupId)
+    val activeClassic = groups.get(groupId).exists(group =>
+      group.phase != GroupStatus.Empty || group.members.nonEmpty || group.pendingMemberIds.nonEmpty
+    )
+    val activeConsumer = consumerGroups.get(groupId).exists(_.members.nonEmpty)
+    if activeClassic || activeConsumer then return complete(Errors.NonEmptyGroup)
+    val exists = groups.contains(groupId) || consumerGroups.contains(groupId) || offsets.entries.exists(_.key.groupId == groupId)
+    if !exists then return complete(Errors.GroupIdNotFound)
+
+    groups.remove(groupId): Unit
+    consumerGroups.remove(groupId): Unit
+    offsets.removeGroup(groupId, durableLocal, publish = false)
+    complete(if checkpointState() then Errors.None else Errors.CoordinatorNotAvailable)
+  }
+
+  private def checkpointState(): Boolean =
+    stateVersion = Math.addExact(stateVersion, 1L)
+    checkpointImage = snapshotImage()
+    val committed = checkpoint.commit()
+    if committed then
+      offsets.publishAcknowledged()
+      acknowledgedImage = checkpointImage
+      acknowledgedAdmin = GroupAdminReadView.from(checkpointImage)
+    else installImage(acknowledgedImage, renewSessions = false)
+    committed
 
   private def installImage(image: GroupImage, renewSessions: Boolean): Unit =
     groups.keysIterator.filterNot(image.groups.map(_.groupId).toSet).toVector.foreach { id =>
@@ -910,6 +821,127 @@ final class GroupCoordinator(
     acknowledgedAdmin = GroupAdminReadView.from(image)
     stateLock.signalChange()
 
+  private def resetEmpty(group: ManagedGroup): Unit =
+    group.phase = GroupStatus.Empty
+    group.joined.clear()
+    group.leaderId = ""
+    group.protocolName = ""
+
+  private[cascade] def installCommittedImage(image: GroupImage, renewSessions: Boolean): Unit = stateLock.exclusive {
+    installImage(image, renewSessions)
+  }
+
+  /** Capture readiness and values once; response encoding must not recheck a changing readiness flag. */
+  private[cascade] def readOffsets(
+                                    groupId: String,
+                                    requested: Option[Vector[GroupOffsetKey]],
+                                    admission: () => Short
+                                  ): (Short, Vector[(GroupOffsetKey, CommittedOffset)]) = {
+    val error = admission()
+    val view = offsets.acknowledgedView
+    val values =
+      if error != Errors.None then Vector.empty
+      else requested match
+        case Some(keys) => keys.flatMap(key => view.get(key).map(key -> _))
+        case None => view.all(groupId)
+    readMetrics.recordOffsets(values.size)
+    (error, values)
+  }
+
+  /** Holds the group mutation boundary while a transaction publishes its combined coordinator checkpoint. */
+  private[cascade] def commitReplicatedOffsets(values: Vector[OffsetCommitValue])(operation: => Boolean): Boolean = stateLock.exclusive {
+    offsets.commit(values, durableLocal, publish = false)
+    stateVersion = Math.addExact(stateVersion, 1L)
+    checkpointImage = snapshotImage()
+    var committed = false
+    try
+      committed = operation
+      if committed then
+        offsets.publishAcknowledged()
+        acknowledgedImage = checkpointImage
+        acknowledgedAdmin = GroupAdminReadView.from(checkpointImage)
+      committed
+    finally
+      if !committed then installImage(acknowledgedImage, renewSessions = false)
+  }
+
+  private[cascade] def deleteOffsets(
+                                      groupId: String,
+                                      keys: Vector[GroupOffsetKey],
+                                      admission: () => Short
+                                    ): OffsetDeleteResult = stateLock.exclusive {
+    val gate = admission()
+    if gate != Errors.None then return OffsetDeleteResult(gate, Map.empty)
+    if groupId.isEmpty then return OffsetDeleteResult(Errors.InvalidGroupId, Map.empty)
+    val hasOffsets = offsets.entries.exists(_.key.groupId == groupId)
+    if !groups.contains(groupId) && !consumerGroups.contains(groupId) && !hasOffsets then
+      return OffsetDeleteResult(Errors.GroupIdNotFound, Map.empty)
+
+    val activeClassic = groups.get(groupId).exists(_.members.nonEmpty)
+    val subscribedTopics = consumerGroups.get(groupId).toVector
+      .flatMap(_.members.valuesIterator.flatMap(_.subscriptions)).toSet
+    val partitionErrors = keys.distinct.map { key =>
+      val error =
+        if activeClassic || subscribedTopics(key.topic) then Errors.GroupSubscribedToTopic
+        else Errors.None
+      key -> error
+    }.toMap
+    val removable = partitionErrors.collect { case (key, Errors.None) => key }.toVector
+    val removed = offsets.remove(removable, durableLocal, publish = false)
+    if removed.nonEmpty && !checkpointState() then OffsetDeleteResult(Errors.CoordinatorNotAvailable, Map.empty)
+    else OffsetDeleteResult(Errors.None, partitionErrors)
+  }
+
+  /** Routing ownership, not image readiness, defines acquisition of a fresh session lease. */
+  private[cascade] def expireOwned(nowMillis: Long, assigned: String => Boolean, ready: String => Boolean): Unit = stateLock.exclusive {
+    val owned = (groups.keySet ++ consumerGroups.keySet).iterator.filter(assigned).toSet
+    (owned -- expirationOwners).foreach { id =>
+      groups.get(id).foreach(_.members.valuesIterator.foreach(member => member.lastHeartbeatMillis = nowMillis))
+      consumerGroups.get(id).foreach(_.members.valuesIterator.foreach(member => member.lastHeartbeatMillis = nowMillis))
+    }
+    expirationOwners = owned
+    expireNow(nowMillis, id => assigned(id) && ready(id))
+  }
+
+  def expireNow(nowMillis: Long = System.currentTimeMillis(), eligible: String => Boolean = _ => true): Unit = stateLock.exclusive {
+    val now = nowMillis
+    var changed = false
+    groups.iterator.filter(entry => eligible(entry._1)).foreach { case (_, group) =>
+      val pendingBefore = group.pendingMemberIds.size
+      removeExpiredPendingIds(group, now)
+      changed ||= group.pendingMemberIds.size != pendingBefore
+      if group.phase == GroupStatus.Stable then
+        val expired = group.members.valuesIterator
+          .filter(member => now - member.lastHeartbeatMillis >= member.sessionTimeoutMillis.toLong)
+          .map(_.memberId)
+          .toVector
+        if expired.nonEmpty then
+          changed = true
+          expired.foreach(group.members.remove)
+          if group.members.isEmpty then resetEmpty(group) else beginRebalance(group, now)
+          stateLock.signalChange()
+    }
+    consumerGroups.iterator.filter(entry => eligible(entry._1)).foreach { case (_, group) =>
+      val expired = group.members.valuesIterator
+        .filter(member => now - member.lastHeartbeatMillis >= 45_000L)
+        .map(_.memberId)
+        .toVector
+      if expired.nonEmpty then
+        changed = true
+        expired.foreach(group.members.remove)
+        rebalanceConsumerGroup(group, _ => 0)
+    }
+    if offsetRetentionMillis > 0L then
+      val expiredOffsets = offsets.expireBefore(
+        now - offsetRetentionMillis,
+        durableLocal,
+        key => eligible(key.groupId),
+        publish = false
+      )
+      changed ||= expiredOffsets.nonEmpty
+    if changed then checkpointState(): Unit
+  }
+
   private def rebalanceConsumerGroup(group: ManagedConsumerGroup, partitionCount: String => Int): Unit =
     group.groupEpoch = Math.addExact(group.groupEpoch, 1)
     group.assignmentEpoch = group.groupEpoch
@@ -945,32 +977,5 @@ final class GroupCoordinator(
       member.targetAssignment = assignments(member.memberId).toVector
     }
 
-  private def reconcileConsumerAssignment(
-      group: ManagedConsumerGroup,
-      member: ConsumerMember,
-      reportedOwned: Vector[ConsumerTopicPartitions]
-  ): Vector[ConsumerTopicPartitions] =
-    val previouslyGranted = assignmentKeys(member.assignment)
-    val owned = assignmentKeys(reportedOwned).intersect(previouslyGranted)
-    val occupied = group.members.valuesIterator
-      .filterNot(_ eq member)
-      .flatMap(other => assignmentKeys(other.assignment))
-      .toSet
-    val target = assignmentKeys(member.targetAssignment)
-    val granted = target.filterNot(occupied).toSet ++ owned.intersect(target)
-    val byTopic = granted.groupBy(_._1).toVector.sortBy(value => (value._1.mostSignificantBits, value._1.leastSignificantBits))
-      .map { case (topicId, values) => ConsumerTopicPartitions(topicId, values.map(_._2).toVector.sorted) }
-    member.assignment = byTopic
-    byTopic
-
-  private def assignmentKeys(values: Vector[ConsumerTopicPartitions]): Set[(ConsumerTopicId, Int)] =
-    values.iterator.flatMap(topic => topic.partitions.iterator.map(topic.topicId -> _)).toSet
-
-  private def ownedMatches(
-      owned: Option[Vector[ConsumerTopicPartitions]],
-      assigned: Vector[ConsumerTopicPartitions]
-  ): Boolean = owned.exists(_.sortBy(value => (value.topicId.mostSignificantBits, value.topicId.leastSignificantBits)) ==
-    assigned.sortBy(value => (value.topicId.mostSignificantBits, value.topicId.leastSignificantBits)))
-
-  private def matchingTopics(pattern: Pattern, topics: Vector[String]): Vector[String] =
-    topics.iterator.filter(topic => pattern.matcher(topic).matches()).toVector.distinct.sorted
+  private def removeExpiredPendingIds(group: ManagedGroup, now: Long): Unit =
+    group.pendingMemberIds.iterator.filter(_._2 <= now).map(_._1).toVector.foreach(group.pendingMemberIds.remove)

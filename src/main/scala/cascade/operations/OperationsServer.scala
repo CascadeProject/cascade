@@ -1,19 +1,20 @@
 package cascade.operations
 
 import com.sun.net.httpserver.{HttpExchange, HttpHandler, HttpServer}
+
 import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
-import java.util.concurrent.{ExecutorService, Executors}
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.{ExecutorService, Executors}
 import scala.util.control.NonFatal
 
 final class OperationsServer(
-    config: OperationsConfig,
-    snapshot: () => BrokerMetricsSnapshot,
-    health: () => BrokerHealth,
-    onError: Throwable => Unit = _ => ()
-) extends AutoCloseable:
+                              config: OperationsConfig,
+                              snapshot: () => BrokerMetricsSnapshot,
+                              health: () => BrokerHealth,
+                              onError: Throwable => Unit = _ => ()
+                            ) extends AutoCloseable:
   config.validate(): Unit
   private val configuredPort = config.port.getOrElse(throw IllegalArgumentException("operations port is not configured"))
   private val executor: ExecutorService = Executors.newVirtualThreadPerTaskExecutor()
@@ -102,10 +103,10 @@ final class OperationsServer(
       exchange.close()
 
 private final case class HttpResult(
-    status: Int,
-    body: String,
-    contentType: String = "application/json; charset=utf-8"
-)
+                                     status: Int,
+                                     body: String,
+                                     contentType: String = "application/json; charset=utf-8"
+                                   )
 
 private object OperationsJson:
   def health(kind: String, healthy: Boolean, state: BrokerHealth): String =
@@ -114,17 +115,17 @@ private object OperationsJson:
   def status(snapshot: BrokerMetricsSnapshot, health: BrokerHealth): String =
     s"""{"node_id":${snapshot.nodeId},"uptime_ms":${snapshot.uptimeMillis},"running":${snapshot.running},"ready":${health.ready},"clustered":${snapshot.clustered},"controller_id":${snapshot.controllerId},"broker_fenced":${snapshot.brokerFenced},"topics":${snapshot.topics},"partitions":${snapshot.partitions},"active_connections":${snapshot.activeConnections},"inflight_requests":${snapshot.activeRequests},"sasl_authentication_successes":${snapshot.authentication.successes},"sasl_authentication_failures":${snapshot.authentication.failures},"peer_authentications":${snapshot.peerSecurity.authenticated},"peer_tls_authentications":${snapshot.peerSecurity.tlsAuthenticated},"peer_authentication_rejections":${snapshot.peerSecurity.rejected},"pending_flush_bytes":${snapshot.pendingFlushBytes},"usable_disk_bytes":${snapshot.usableDiskBytes},"checks":${checks(health)}}"""
 
-  def error(code: String): String = s"{\"error\":\"${escape(code)}\"}"
-
   private def checks(state: BrokerHealth): String =
     state.checks.map { check =>
       s"{\"name\":\"${escape(check.name)}\",\"healthy\":${check.healthy},\"detail\":\"${escape(check.detail)}\"}"
     }.mkString("[", ",", "]")
 
+  def error(code: String): String = s"{\"error\":\"${escape(code)}\"}"
+
   private def escape(value: String): String =
     val result = StringBuilder(value.length + 16)
     value.foreach {
-      case '"'  => result.append("\\\"")
+      case '"' => result.append("\\\"")
       case '\\' => result.append("\\\\")
       case '\n' => result.append("\\n")
       case '\r' => result.append("\\r")

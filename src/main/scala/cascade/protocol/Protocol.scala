@@ -199,11 +199,11 @@ object Compatibility:
       apiKey == ApiKey.AddRaftVoter || apiKey == ApiKey.RemoveRaftVoter
 
 final case class RequestHeader(
-    apiKey: Short,
-    apiVersion: Short,
-    correlationId: Int,
-    clientId: Option[String]
-)
+                                apiKey: Short,
+                                apiVersion: Short,
+                                correlationId: Int,
+                                clientId: Option[String]
+                              )
 
 object RequestHeader:
   def decode(frame: Array[Byte]): (RequestHeader, ByteCursor) =

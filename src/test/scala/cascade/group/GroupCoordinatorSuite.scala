@@ -2,8 +2,9 @@ package cascade.group
 
 import cascade.coordinator.CoordinatorCheckpoint
 import cascade.protocol.Errors
-import java.nio.file.Files
 import munit.FunSuite
+
+import java.nio.file.Files
 import scala.jdk.CollectionConverters.*
 
 final class GroupCoordinatorSuite extends FunSuite:
@@ -141,6 +142,7 @@ final class GroupCoordinatorSuite extends FunSuite:
   test("consumer range assignor uses deterministic contiguous partition blocks") {
     val directory = Files.createTempDirectory("cascade-consumer-range-test")
     val coordinator = GroupCoordinator(directory.resolve("offsets.log"), scheduleExpiration = false)
+
     def join(memberId: String) = coordinator.consumerHeartbeat(
       ConsumerHeartbeatCommand(
         "range-workers", memberId, 0, None, None, 30_000,
@@ -148,6 +150,7 @@ final class GroupCoordinatorSuite extends FunSuite:
       ),
       _ => 5
     )
+
     try
       val first = join("member-a")
       assertEquals(first.errorCode, Errors.None)
@@ -493,10 +496,10 @@ final class GroupCoordinatorSuite extends FunSuite:
   }
 
   private def command(
-      memberId: String,
-      metadata: Array[Byte],
-      groupInstanceId: Option[String] = None
-  ): JoinGroupCommand =
+                       memberId: String,
+                       metadata: Array[Byte],
+                       groupInstanceId: Option[String] = None
+                     ): JoinGroupCommand =
     JoinGroupCommand(
       groupId = "workers",
       sessionTimeoutMillis = 10_000,

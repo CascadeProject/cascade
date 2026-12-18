@@ -2,13 +2,13 @@ package cascade.storage
 
 import cascade.TestRecordBatch
 import cascade.protocol.{CorruptRecordException, ProtocolException}
-import java.nio.{ByteBuffer, ByteOrder}
-import java.nio.file.Files
-import java.nio.file.StandardOpenOption
-import java.nio.file.attribute.FileTime
-import java.util.concurrent.{CountDownLatch, TimeUnit}
-import java.util.concurrent.atomic.AtomicInteger
 import munit.FunSuite
+
+import java.nio.file.attribute.FileTime
+import java.nio.file.{Files, StandardOpenOption}
+import java.nio.{ByteBuffer, ByteOrder}
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.{CountDownLatch, TimeUnit}
 import scala.jdk.CollectionConverters.*
 
 final class PartitionLogSuite extends FunSuite:
@@ -699,12 +699,12 @@ final class PartitionLogSuite extends FunSuite:
         val invocations = AtomicInteger()
         registry.installCleanupCoordinator(new PartitionCleanupCoordinator:
           override def run(
-              topic: String,
-              partition: Int,
-              log: PartitionLog,
-              nowMillis: Long,
-              retentionFloor: Long
-          ): Unit =
+                            topic: String,
+                            partition: Int,
+                            log: PartitionLog,
+                            nowMillis: Long,
+                            retentionFloor: Long
+                          ): Unit =
             assertEquals(topic, "events")
             assertEquals(partition, 0)
             invocations.incrementAndGet(): Unit

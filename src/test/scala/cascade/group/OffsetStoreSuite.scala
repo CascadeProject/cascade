@@ -1,7 +1,8 @@
 package cascade.group
 
-import java.nio.file.{Files, StandardOpenOption}
 import munit.FunSuite
+
+import java.nio.file.{Files, StandardOpenOption}
 import scala.jdk.CollectionConverters.*
 
 final class OffsetStoreSuite extends FunSuite:

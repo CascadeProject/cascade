@@ -2,10 +2,10 @@ package cascade.cluster
 
 import cascade.protocol.{ByteCursor, ByteWriter, ProtocolException}
 import cascade.storage.AtomicFileLifecycle
+
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
-import java.nio.file.StandardOpenOption
-import java.nio.file.{Files, Path}
+import java.nio.file.{Files, Path, StandardOpenOption}
 import java.util.zip.CRC32C
 
 final case class ControllerState(term: Long, votedFor: Option[Int]):
@@ -56,6 +56,16 @@ final class ControllerStateStore(path: Path) extends AutoCloseable:
       current = next
   }
 
+  private def ensureOpen(): Unit =
+    if closed then throw IllegalStateException("controller state store is closed")
+
+  private def writeFully(buffer: ByteBuffer, start: Long): Unit =
+    var position = start
+    while buffer.hasRemaining do
+      val written = channel.write(buffer, position)
+      if written <= 0 then throw ProtocolException("controller state journal made no append progress")
+      position += written
+
   override def close(): Unit = synchronized {
     if !closed then
       closed = true
@@ -87,7 +97,7 @@ final class ControllerStateStore(path: Path) extends AutoCloseable:
           else
             val decoded = decode(payload)
             if decoded.term < latest.term ||
-                (decoded.term == latest.term && latest.votedFor.nonEmpty && decoded.votedFor != latest.votedFor)
+              (decoded.term == latest.term && latest.votedFor.nonEmpty && decoded.votedFor != latest.votedFor)
             then throw ProtocolException(s"invalid controller election transition at $position")
             latest = decoded
             position += frameSize
@@ -105,16 +115,6 @@ final class ControllerStateStore(path: Path) extends AutoCloseable:
     val vote = cursor.readInt()
     cursor.ensureFullyRead()
     ControllerState(term, Option.when(vote >= 0)(vote))
-
-  private def ensureOpen(): Unit =
-    if closed then throw IllegalStateException("controller state store is closed")
-
-  private def writeFully(buffer: ByteBuffer, start: Long): Unit =
-    var position = start
-    while buffer.hasRemaining do
-      val written = channel.write(buffer, position)
-      if written <= 0 then throw ProtocolException("controller state journal made no append progress")
-      position += written
 
   private def readFully(buffer: ByteBuffer, start: Long): Unit =
     var position = start

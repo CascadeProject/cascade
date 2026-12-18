@@ -1,9 +1,10 @@
 package cascade.group
 
-import java.nio.file.Files
-import java.util.concurrent.{CountDownLatch, Executors, TimeUnit, TimeoutException}
 import cascade.protocol.Errors
 import munit.FunSuite
+
+import java.nio.file.Files
+import java.util.concurrent.{CountDownLatch, Executors, TimeUnit, TimeoutException}
 
 final class GroupImageInstallationSuite extends FunSuite:
   private val classic = StoredGroup("classic", GroupStatus.Stable, 1, "a", "consumer", "range", 0L,

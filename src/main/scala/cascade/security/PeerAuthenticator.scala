@@ -27,12 +27,12 @@ final class PeerAuthenticator(config: PeerSecurityConfig):
                   Right(AuthenticatedPeer(Some(nodeId), principal, encrypted = true))
                 case Some(_) => Left("peer_identity_denied")
 
-  def lastReloadError: Option[String] = identities.flatMap(_.lastReloadError)
-
   private def parseNodeId(value: String): Option[Int] =
     val prefix = "cascade-peer:"
     if !value.startsWith(prefix) || value.length == prefix.length then None
     else
       try Option(value.substring(prefix.length).toInt).filter(_ >= 0)
       catch case _: NumberFormatException => None
+
+  def lastReloadError: Option[String] = identities.flatMap(_.lastReloadError)
 

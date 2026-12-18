@@ -1,1 +1,29 @@
-{"status":"passed","started_at":"2026-09-02T04:39:27.463737400Z","revision":"8975fffa3b6eaf6a6d26aefcfb5958abbf66e038","release":"1.1.0","java_version":"21.0.11","available_processors":12,"groups":1000,"concurrency":8,"rounds":2,"verified":1000,"writes":3000,"write_seconds":98.507,"writes_per_second":30.455,"p50_ms":19.722,"p95_ms":1097.501,"p99_ms":4011.691,"checkpoint_attempts":3036,"checkpoint_failures":36,"delta_bytes":2571673,"full_image_bytes":141781648,"owner_ids":[1,2,3],"controller_failover":true,"restart_recovery":true}
+{
+  "status": "passed",
+  "started_at": "2026-09-02T04:39:27.463737400Z",
+  "revision": "8975fffa3b6eaf6a6d26aefcfb5958abbf66e038",
+  "release": "1.1.0",
+  "java_version": "21.0.11",
+  "available_processors": 12,
+  "groups": 1000,
+  "concurrency": 8,
+  "rounds": 2,
+  "verified": 1000,
+  "writes": 3000,
+  "write_seconds": 98.507,
+  "writes_per_second": 30.455,
+  "p50_ms": 19.722,
+  "p95_ms": 1097.501,
+  "p99_ms": 4011.691,
+  "checkpoint_attempts": 3036,
+  "checkpoint_failures": 36,
+  "delta_bytes": 2571673,
+  "full_image_bytes": 141781648,
+  "owner_ids": [
+    1,
+    2,
+    3
+  ],
+  "controller_failover": true,
+  "restart_recovery": true
+}

@@ -1,12 +1,28 @@
 package cascade.coordinator
 
-import java.nio.file.{Files, StandardOpenOption}
 import munit.FunSuite
+
+import java.nio.file.{Files, StandardOpenOption}
+import scala.util.Using
 
 final class CoordinatorShardJournalSuite extends FunSuite:
   private val shard = 7
   private val transaction = CoordinatorTransactionId(10L, 20L)
   private val delta = CoordinatorDelta(2L, Vector(CoordinatorShardUpdate(shard, 0L, Vector(1, 2, 3).map(_.toByte))))
+
+  test("a first open creates missing journal directories before opening the channel") {
+    val root = Files.createTempDirectory("cascade-new-shard")
+    val directory = root.resolve("journals")
+    val path = CoordinatorShardJournal.path(directory, shard)
+    val prepare = CoordinatorQuorumRecord.prepare(transaction, delta)
+    try
+      Using.resource(CoordinatorShardJournal(path, shard))(_.append(prepare))
+      Using.resource(CoordinatorShardJournal(path, shard))(log => assertEquals(log.entries, Vector(prepare)))
+    finally
+      Files.deleteIfExists(path): Unit
+      Files.deleteIfExists(directory): Unit
+      Files.delete(root)
+  }
 
   test("forces and recovers an ordered shard transaction") {
     val directory = Files.createTempDirectory("cascade-shard-journal")
@@ -26,6 +42,36 @@ final class CoordinatorShardJournalSuite extends FunSuite:
       assertEquals(recovered.snapshot.bytes, Files.size(path))
       assert(recovered.snapshot.bytes > records.map(CoordinatorQuorumRecordCodec.encode(_).length.toLong).sum)
     finally recovered.close()
+  }
+
+  test("released replay buffers stay empty across appends and compaction without changing disk recovery") {
+    val directory = Files.createTempDirectory("cascade-shard-replay")
+    val path = CoordinatorShardJournal.path(directory, shard)
+    val prepare = CoordinatorQuorumRecord.prepare(transaction, delta)
+    val checkpoint = CoordinatorQuorumRecord.checkpoint(
+      CoordinatorShardCheckpoint(shard, 7L, 9L, 3L, Vector(4, 5, 6).map(_.toByte))
+    )
+    try
+      Using.resource(CoordinatorShardJournal(path, shard)) { journal =>
+        journal.releaseReplay()
+        journal.append(prepare)
+        assertEquals(journal.entries, Vector.empty)
+      }
+      Using.resource(CoordinatorShardJournal(path, shard)) { journal =>
+        assertEquals(journal.entries, Vector(prepare))
+        journal.releaseReplay()
+        assertEquals(journal.entries, Vector.empty)
+        journal.replace(Vector(checkpoint))
+        journal.append(prepare)
+        assertEquals(journal.entries, Vector.empty)
+        assertEquals(journal.snapshot.bytes, Files.size(path))
+      }
+      Using.resource(CoordinatorShardJournal(path, shard)) { journal =>
+        assertEquals(journal.entries, Vector(checkpoint, prepare))
+      }
+    finally
+      Files.deleteIfExists(path): Unit
+      Files.delete(directory)
   }
 
   test("truncates an incomplete tail without losing forced records") {

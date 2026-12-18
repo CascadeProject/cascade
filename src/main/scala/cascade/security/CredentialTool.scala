@@ -23,30 +23,23 @@ object CredentialTool:
     s"$user=${CredentialHash.create(password, iterations)}"
 
   def generateScramLine(
-      user: String,
-      password: Array[Char],
-      mechanism: SaslMechanism,
-      iterations: Int = ScramCredential.RecommendedIterations
-  ): String =
+                         user: String,
+                         password: Array[Char],
+                         mechanism: SaslMechanism,
+                         iterations: Int = ScramCredential.RecommendedIterations
+                       ): String =
     val credential = ScramCredential.create(mechanism, password, iterations)
     ScramCredentialFile.encode(mechanism, user, credential)
-
-  private final case class Options(
-      user: String,
-      passwordFile: Path,
-      mechanism: SaslMechanism,
-      iterations: Option[Int]
-  )
 
   private def parse(arguments: List[String]): Options = arguments match
     case user :: tail if user.nonEmpty =>
       @scala.annotation.tailrec
       def loop(
-          remaining: List[String],
-          passwordFile: Option[Path],
-          mechanism: SaslMechanism,
-          iterations: Option[Int]
-      ): Options = remaining match
+                remaining: List[String],
+                passwordFile: Option[Path],
+                mechanism: SaslMechanism,
+                iterations: Option[Int]
+              ): Options = remaining match
         case Nil =>
           Options(user, passwordFile.getOrElse(usage()), mechanism, iterations)
         case "--password-file" :: path :: rest if passwordFile.isEmpty =>
@@ -56,6 +49,7 @@ object CredentialTool:
         case "--iterations" :: value :: rest if iterations.isEmpty =>
           loop(rest, passwordFile, mechanism, Some(value.toInt))
         case _ => usage()
+
       loop(tail, None, SaslMechanism.Plain, None)
     case _ => usage()
 
@@ -63,3 +57,10 @@ object CredentialTool:
     throw IllegalArgumentException(
       "usage: CredentialTool <user> --password-file <path> [--mechanism PLAIN|SCRAM-SHA-256|SCRAM-SHA-512] [--iterations <count>]"
     )
+
+  private final case class Options(
+                                    user: String,
+                                    passwordFile: Path,
+                                    mechanism: SaslMechanism,
+                                    iterations: Option[Int]
+                                  )

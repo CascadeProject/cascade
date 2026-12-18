@@ -1,8 +1,9 @@
 package cascade.storage
 
+import munit.FunSuite
+
 import java.nio.channels.FileChannel
 import java.nio.file.{Files, StandardOpenOption}
-import munit.FunSuite
 import scala.jdk.CollectionConverters.*
 
 final class AtomicFileLifecycleSuite extends FunSuite:

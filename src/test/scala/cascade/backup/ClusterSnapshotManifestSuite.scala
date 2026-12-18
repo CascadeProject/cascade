@@ -1,9 +1,10 @@
 package cascade.backup
 
+import munit.FunSuite
+
 import java.nio.file.Files
 import java.time.Instant
 import java.util.UUID
-import munit.FunSuite
 
 final class ClusterSnapshotManifestSuite extends FunSuite:
   private val identity = ClusterSnapshotIdentity(

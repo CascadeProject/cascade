@@ -1,7 +1,8 @@
 package cascade.backup
 
-import cascade.cluster.{ClusterFeature, ClusterManager, ClusterNode, ClusterSnapshotPosition, InternalApi, PeerTransport}
+import cascade.cluster.*
 import cascade.protocol.{ByteCursor, Errors, ProtocolException}
+
 import java.nio.file.{Files, Path}
 import java.time.Instant
 import java.util.UUID
@@ -9,14 +10,14 @@ import java.util.concurrent.{Callable, Executors, TimeUnit}
 import scala.util.{Failure, Success, Try}
 
 private[cascade] final class ClusterSnapshotCoordinator(
-    nodeId: Int,
-    cluster: ClusterManager,
-    peers: PeerTransport,
-    participant: ClusterSnapshotParticipant,
-    captureTimeoutMillis: Int,
-    clock: () => Instant = () => Instant.now(),
-    nextId: () => UUID = () => UUID.randomUUID()
-) extends AutoCloseable:
+                                                         nodeId: Int,
+                                                         cluster: ClusterManager,
+                                                         peers: PeerTransport,
+                                                         participant: ClusterSnapshotParticipant,
+                                                         captureTimeoutMillis: Int,
+                                                         clock: () => Instant = () => Instant.now(),
+                                                         nextId: () => UUID = () => UUID.randomUUID()
+                                                       ) extends AutoCloseable:
   require(captureTimeoutMillis > 0, "cluster snapshot timeout must be positive")
   private val executor = Executors.newVirtualThreadPerTaskExecutor()
 
@@ -70,8 +71,6 @@ private[cascade] final class ClusterSnapshotCoordinator(
         )
   }
 
-  override def close(): Unit = executor.close()
-
   private def eligiblePosition(): ClusterSnapshotPosition =
     require(cluster.supportsFeature(ClusterFeature.ClusterSnapshot), "cluster snapshot feature is not active on every voter")
     val position = cluster.clusterSnapshotPosition
@@ -86,6 +85,11 @@ private[cascade] final class ClusterSnapshotCoordinator(
     else
       val response = peers.call(node, InternalApi.SnapshotPrepare, ClusterSnapshotWireCodec.encodePrepare(request), captureTimeoutMillis)
       requireSuccess(response, "snapshot prepare")
+
+  private def requireSuccess(response: ByteCursor, operation: String): Unit =
+    val error = response.readShort()
+    response.ensureFullyRead()
+    if error != Errors.None then throw ProtocolException(s"$operation failed with error $error")
 
   private def capture(node: ClusterNode, request: SnapshotCaptureRequest): NodeSnapshotArtifact =
     if node.id == nodeId then participant.capture(request)
@@ -102,11 +106,6 @@ private[cascade] final class ClusterSnapshotCoordinator(
         node, InternalApi.SnapshotRelease, ClusterSnapshotWireCodec.encodeRelease(snapshotId), captureTimeoutMillis
       )
       requireSuccess(response, "snapshot release")
-
-  private def requireSuccess(response: ByteCursor, operation: String): Unit =
-    val error = response.readShort()
-    response.ensureFullyRead()
-    if error != Errors.None then throw ProtocolException(s"$operation failed with error $error")
 
   private def validateArtifacts(position: ClusterSnapshotPosition, artifacts: Vector[NodeSnapshotArtifact]): Unit =
     val expectedVoters = position.membership.currentVoters.map(voter => voter.id -> voter).toMap
@@ -132,3 +131,5 @@ private[cascade] final class ClusterSnapshotCoordinator(
         require(values.distinct.size <= 1, s"snapshot high watermarks diverged for ${topic.name}-${partition.partition}")
       }
     }
+
+  override def close(): Unit = executor.close()

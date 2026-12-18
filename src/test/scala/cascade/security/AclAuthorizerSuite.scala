@@ -1,7 +1,8 @@
 package cascade.security
 
-import java.nio.file.Files
 import munit.FunSuite
+
+import java.nio.file.Files
 
 final class AclAuthorizerSuite extends FunSuite:
   test("authorizes exact, prefix, wildcard, and super-user rules") {

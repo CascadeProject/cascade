@@ -1,13 +1,15 @@
 package cascade.cluster
 
 import cascade.protocol.ProtocolException
+import munit.FunSuite
+
 import java.nio.file.{Files, Path}
 import java.util.concurrent.{Callable, Executors, TimeUnit}
-import munit.FunSuite
 import scala.jdk.CollectionConverters.*
 
 object ShardStorageFixture:
   val active = MetadataDeltaFixture.base.copy(featureLevels = PeerCapabilities.Current.featureLevels)
+
   def withDirectory(test: Path => Unit): Unit =
     val directory = Files.createTempDirectory("cascade-shard-storage")
     try test(directory)
@@ -17,6 +19,7 @@ object ShardStorageFixture:
       finally paths.close()
 
 final class ShardObjectStoreSuite extends FunSuite:
+
   import ShardStorageFixture.*
 
   test("different shards prepare concurrently and identical objects are forced only once") {
@@ -24,9 +27,10 @@ final class ShardObjectStoreSuite extends FunSuite:
       val store = ShardObjectStore(root)
       val executor = Executors.newFixedThreadPool(8)
       try
-        val results = (0 until 64).map { index => executor.submit(new Callable[ShardObjectRef]:
-          def call(): ShardObjectRef = store.put(index % 8, Array[Byte](1, 2, 3))
-        ) }.map(_.get(10L, TimeUnit.SECONDS))
+        val results = (0 until 64).map { index =>
+          val task: Callable[ShardObjectRef] = () => store.put(index % 8, Array[Byte](1, 2, 3))
+          executor.submit(task)
+        }.map(_.get(10L, TimeUnit.SECONDS))
         assertEquals(results.distinct.size, 8)
         assertEquals(store.snapshot.writtenObjects, 8L)
         assertEquals(store.snapshot.writtenBytes, 24L)

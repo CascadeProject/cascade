@@ -32,18 +32,24 @@ object DeliveryShardCodec:
     cursor.ensureFullyRead()
     require(nextProducerId > 0L, "invalid producer allocation counter")
     val images = shards.init.zipWithIndex.map { case (bytes, index) =>
-      val id = index + CoordinatorShard.Buckets
-      val image = DeliveryCodec.decode(bytes.toArray)
-      require(image.producers.forall(p => CoordinatorShard.producer(p.producerId, p.transactionalId) == id), "producer in wrong shard")
-      require(image.activeTransactions.forall(t => CoordinatorShard.transaction(t.transactionalId) == id), "transaction in wrong shard")
-      require(image.completedTransactions.forall(t => CoordinatorShard.transaction(t.transactionalId) == id), "outcome in wrong shard")
-      image
+      decodeShard(index + CoordinatorShard.Buckets, bytes)
     }
-    val producers = images.flatMap(_.producers).sortBy(_.producerId)
-    val active = images.flatMap(_.activeTransactions).sortBy(_.transactionalId)
+    validateProducers(images, nextProducerId)
+    DeliveryCodec.encode(DeliveryImage(version, nextProducerId, images.flatMap(_.producers).sortBy(_.producerId),
+      images.flatMap(_.activeTransactions).sortBy(_.transactionalId), images.flatMap(_.completedTransactions))).toVector
+
+  private[cascade] def decodeShard(id: Int, bytes: Vector[Byte]): DeliveryImage =
+    val image = DeliveryCodec.decode(bytes.toArray)
+    require(image.producers.forall(p => CoordinatorShard.producer(p.producerId, p.transactionalId) == id), "producer in wrong shard")
+    require(image.activeTransactions.forall(t => CoordinatorShard.transaction(t.transactionalId) == id), "transaction in wrong shard")
+    require(image.completedTransactions.forall(t => CoordinatorShard.transaction(t.transactionalId) == id), "outcome in wrong shard")
+    image
+
+  private[cascade] def validateProducers(images: Vector[DeliveryImage], nextProducerId: Long): Unit =
+    val producers = images.flatMap(_.producers)
+    val active = images.flatMap(_.activeTransactions)
     require(producers.map(_.producerId).distinct.size == producers.size, "duplicate producer ID")
     val transactionalIds = producers.flatMap(_.transactionalId)
     require(transactionalIds.distinct.size == transactionalIds.size, "duplicate transactional ID")
     require(producers.forall(p => p.producerId > 0L && p.producerId < nextProducerId), "producer outside allocated range")
     require(active.map(_.transactionalId).distinct.size == active.size, "duplicate active transaction")
-    DeliveryCodec.encode(DeliveryImage(version, nextProducerId, producers, active, images.flatMap(_.completedTransactions))).toVector

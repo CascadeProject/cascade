@@ -3,10 +3,10 @@ package cascade.operations
 import java.util.concurrent.atomic.AtomicLong
 
 final case class PeerSecuritySnapshot(
-    authenticated: Long,
-    tlsAuthenticated: Long,
-    rejected: Long
-)
+                                       authenticated: Long,
+                                       tlsAuthenticated: Long,
+                                       rejected: Long
+                                     )
 
 object PeerSecuritySnapshot:
   val Empty: PeerSecuritySnapshot = PeerSecuritySnapshot(0L, 0L, 0L)

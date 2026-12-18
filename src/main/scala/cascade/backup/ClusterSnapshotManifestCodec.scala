@@ -11,39 +11,7 @@ object ClusterSnapshotManifestCodec:
   private val encoder = Base64.getUrlEncoder.withoutPadding()
   private val decoder = Base64.getUrlDecoder
 
-  def encode(manifest: ClusterSnapshotManifest): String =
-    val identity = manifest.identity
-    val body = manifest.nodes.sortBy(_.nodeId).flatMap { node =>
-      val nodeLine = Vector(
-        "node",
-        node.nodeId.toString,
-        node.directoryId,
-        encodeText(node.artifactDirectory),
-        node.manifestSha256,
-        node.fileCount.toString,
-        node.totalBytes.toString,
-        node.watermarks.size.toString
-      ).mkString("\t")
-      nodeLine +: node.watermarks.sortBy(value => value.topic -> value.partition).map { watermark =>
-        Vector(
-          "watermark",
-          node.nodeId.toString,
-          encodeText(watermark.topic),
-          watermark.partition.toString,
-          watermark.highWatermark.toString
-        ).mkString("\t")
-      }
-    }
-    (Vector(
-      Header,
-      s"snapshot_id\t${identity.snapshotId}",
-      s"created_at\t${manifest.createdAt}",
-      s"controller_id\t${identity.controllerId}",
-      s"controller_term\t${identity.controllerTerm}",
-      s"metadata_version\t${identity.metadataVersion}",
-      s"metadata_sha256\t${identity.metadataSha256}",
-      s"node_count\t${manifest.nodes.size}"
-    ) ++ body).mkString("", "\n", "\n")
+  def read(path: Path): ClusterSnapshotManifest = decode(Files.readString(path, StandardCharsets.UTF_8))
 
   def decode(value: String): ClusterSnapshotManifest =
     val lines = value.linesIterator.toVector
@@ -95,7 +63,13 @@ object ClusterSnapshotManifestCodec:
       nodes.result()
     )
 
-  def read(path: Path): ClusterSnapshotManifest = decode(Files.readString(path, StandardCharsets.UTF_8))
+  private def field(line: String, expected: String): String =
+    line.split("\\t", -1).toVector match
+      case Vector(name, content) if name == expected => content
+      case _ => throw IllegalArgumentException(s"cluster snapshot manifest field '$expected' is invalid")
+
+  private def decodeText(value: String): String =
+    String(decoder.decode(value), StandardCharsets.UTF_8)
 
   def writeAtomic(directory: Path, manifest: ClusterSnapshotManifest): Path =
     val root = directory.toAbsolutePath.normalize()
@@ -112,13 +86,39 @@ object ClusterSnapshotManifestCodec:
       target
     finally Files.deleteIfExists(temporary): Unit
 
-  private def field(line: String, expected: String): String =
-    line.split("\\t", -1).toVector match
-      case Vector(name, content) if name == expected => content
-      case _ => throw IllegalArgumentException(s"cluster snapshot manifest field '$expected' is invalid")
+  def encode(manifest: ClusterSnapshotManifest): String =
+    val identity = manifest.identity
+    val body = manifest.nodes.sortBy(_.nodeId).flatMap { node =>
+      val nodeLine = Vector(
+        "node",
+        node.nodeId.toString,
+        node.directoryId,
+        encodeText(node.artifactDirectory),
+        node.manifestSha256,
+        node.fileCount.toString,
+        node.totalBytes.toString,
+        node.watermarks.size.toString
+      ).mkString("\t")
+      nodeLine +: node.watermarks.sortBy(value => value.topic -> value.partition).map { watermark =>
+        Vector(
+          "watermark",
+          node.nodeId.toString,
+          encodeText(watermark.topic),
+          watermark.partition.toString,
+          watermark.highWatermark.toString
+        ).mkString("\t")
+      }
+    }
+    (Vector(
+      Header,
+      s"snapshot_id\t${identity.snapshotId}",
+      s"created_at\t${manifest.createdAt}",
+      s"controller_id\t${identity.controllerId}",
+      s"controller_term\t${identity.controllerTerm}",
+      s"metadata_version\t${identity.metadataVersion}",
+      s"metadata_sha256\t${identity.metadataSha256}",
+      s"node_count\t${manifest.nodes.size}"
+    ) ++ body).mkString("", "\n", "\n")
 
   private def encodeText(value: String): String =
     encoder.encodeToString(value.getBytes(StandardCharsets.UTF_8))
-
-  private def decodeText(value: String): String =
-    String(decoder.decode(value), StandardCharsets.UTF_8)

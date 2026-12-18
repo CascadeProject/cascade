@@ -2,8 +2,9 @@ package cascade.delivery
 
 import cascade.protocol.{ByteWriter, ProtocolException}
 import cascade.storage.TopicPartition
-import java.nio.file.{Files, StandardOpenOption}
 import munit.FunSuite
+
+import java.nio.file.{Files, StandardOpenOption}
 import scala.jdk.CollectionConverters.*
 
 final class DeliveryStoreSuite extends FunSuite:
@@ -183,11 +184,14 @@ final class DeliveryStoreSuite extends FunSuite:
 
   private def imageBody(image: DeliveryImage, includeActiveProtocol: Boolean): Array[Byte] =
     val writer = ByteWriter().writeLong(image.version).writeLong(image.nextProducerId)
+
     def writeRange(value: TransactionRange): Unit =
       writer.writeString(value.topic).writeInt(value.partition).writeLong(value.firstOffset).writeLong(value.lastOffset): Unit
+
     def writeOffset(value: PendingOffset): Unit =
       writer.writeString(value.groupId).writeString(value.topic).writeInt(value.partition)
       writer.writeLong(value.offset).writeInt(value.leaderEpoch).writeNullableString(value.metadata): Unit
+
     writer.writeArray(image.producers) { producer =>
       writer.writeLong(producer.producerId).writeShort(producer.producerEpoch)
       writer.writeNullableString(producer.transactionalId).writeInt(producer.transactionTimeoutMillis): Unit

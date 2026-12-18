@@ -2,13 +2,6 @@ package cascade.e2e
 
 import cascade.broker.{BrokerConfig, KafkaBroker}
 import cascade.security.*
-import java.nio.charset.StandardCharsets
-import java.nio.file.{Files, Path}
-import java.time.Duration
-import java.util.{Collections, Properties}
-import java.util.concurrent.TimeUnit
-import javax.security.auth.callback.{Callback, UnsupportedCallbackException}
-import javax.security.auth.login.AppConfigurationEntry
 import org.apache.kafka.clients.CommonClientConfigs
 import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, NewTopic}
 import org.apache.kafka.clients.consumer.{ConsumerConfig, KafkaConsumer}
@@ -18,6 +11,14 @@ import org.apache.kafka.common.config.{SaslConfigs, SslConfigs}
 import org.apache.kafka.common.security.auth.AuthenticateCallbackHandler
 import org.apache.kafka.common.security.oauthbearer.{OAuthBearerToken, OAuthBearerTokenCallback}
 import org.apache.kafka.common.serialization.{ByteArrayDeserializer, ByteArraySerializer}
+
+import java.nio.charset.StandardCharsets
+import java.nio.file.{Files, Path}
+import java.time.Duration
+import java.util.concurrent.TimeUnit
+import java.util.{Collections, Properties}
+import javax.security.auth.callback.{Callback, UnsupportedCallbackException}
+import javax.security.auth.login.AppConfigurationEntry
 import scala.jdk.CollectionConverters.*
 
 final class FileOAuthBearerLoginCallbackHandler extends AuthenticateCallbackHandler:
@@ -25,10 +26,10 @@ final class FileOAuthBearerLoginCallbackHandler extends AuthenticateCallbackHand
   private var principal = "alice"
 
   override def configure(
-      configs: java.util.Map[String, ?],
-      saslMechanism: String,
-      jaasConfigEntries: java.util.List[AppConfigurationEntry]
-  ): Unit =
+                          configs: java.util.Map[String, ?],
+                          saslMechanism: String,
+                          jaasConfigEntries: java.util.List[AppConfigurationEntry]
+                        ): Unit =
     require(saslMechanism == "OAUTHBEARER", "test callback only supports OAUTHBEARER")
     require(!jaasConfigEntries.isEmpty, "test callback requires a JAAS entry")
     val options = jaasConfigEntries.get(0).getOptions
@@ -47,10 +48,15 @@ final class FileOAuthBearerLoginCallbackHandler extends AuthenticateCallbackHand
 
 final case class FileOAuthBearerToken(tokenValue: String, user: String) extends OAuthBearerToken:
   private val start = System.currentTimeMillis()
+
   override def value(): String = tokenValue
+
   override def scope(): java.util.Set[String] = Collections.unmodifiableSet(Set("cascade.read", "cascade.write").asJava)
+
   override def lifetimeMs(): Long = start + TimeUnit.HOURS.toMillis(1)
+
   override def principalName(): String = user
+
   override def startTimeMs(): java.lang.Long = java.lang.Long.valueOf(start)
 
 final class OAuthKafkaClientEndToEndSuite extends munit.FunSuite:
@@ -194,13 +200,6 @@ final class OAuthKafkaClientEndToEndSuite extends munit.FunSuite:
     try assertEquals(admin.describeMetadataQuorum().quorumInfo().get(10, TimeUnit.SECONDS).leaderId(), 1)
     finally admin.close(Duration.ofSeconds(5))
 
-  private def assertRejected(broker: KafkaBroker, keyStore: Path, tokenFile: Path): Unit =
-    val admin = Admin.create(clientProperties(broker, keyStore, tokenFile))
-    try intercept[java.util.concurrent.ExecutionException] {
-      admin.describeMetadataQuorum().quorumInfo().get(5, TimeUnit.SECONDS)
-    }: Unit
-    finally admin.close(Duration.ofSeconds(1))
-
   private def clientProperties(broker: KafkaBroker, keyStore: Path, tokenFile: Path): Properties =
     val properties = Properties()
     properties.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, broker.bootstrapServers)
@@ -217,6 +216,13 @@ final class OAuthKafkaClientEndToEndSuite extends munit.FunSuite:
     properties.put(SslConfigs.SSL_TRUSTSTORE_PASSWORD_CONFIG, SecurityTestSupport.StorePassword)
     properties.put(SslConfigs.SSL_TRUSTSTORE_TYPE_CONFIG, "PKCS12")
     properties
+
+  private def assertRejected(broker: KafkaBroker, keyStore: Path, tokenFile: Path): Unit =
+    val admin = Admin.create(clientProperties(broker, keyStore, tokenFile))
+    try intercept[java.util.concurrent.ExecutionException] {
+      admin.describeMetadataQuorum().quorumInfo().get(5, TimeUnit.SECONDS)
+    }: Unit
+    finally admin.close(Duration.ofSeconds(1))
 
   private def copy(source: Properties): Properties =
     val target = Properties()

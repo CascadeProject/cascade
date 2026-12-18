@@ -33,6 +33,16 @@ final class ShutdownMarker(dataDirectory: Path):
     else RecoveryMode.Fresh
   }
 
+  private def containsPersistentData(): Boolean =
+    if !Files.exists(dataDirectory) then false
+    else
+      val paths = Files.walk(dataDirectory)
+      try
+        paths.iterator().asScala.exists(path =>
+          Files.isRegularFile(path) && path != markerPath && path != temporaryPath && path != runningPath && Files.size(path) > 0L
+        )
+      finally paths.close()
+
   def markClean(): Unit = synchronized {
     Files.createDirectories(internalDirectory): Unit
     writeForced(temporaryPath)
@@ -50,16 +60,6 @@ final class ShutdownMarker(dataDirectory: Path):
         if channel.write(buffer) <= 0 then throw IllegalStateException("clean-shutdown marker made no write progress")
       channel.force(true)
     finally channel.close()
-
-  private def containsPersistentData(): Boolean =
-    if !Files.exists(dataDirectory) then false
-    else
-      val paths = Files.walk(dataDirectory)
-      try
-        paths.iterator().asScala.exists(path =>
-          Files.isRegularFile(path) && path != markerPath && path != temporaryPath && path != runningPath && Files.size(path) > 0L
-        )
-      finally paths.close()
 
 object ShutdownMarker:
   private[cascade] val MarkerBytes = Array[Byte]('C', 'S', 'C', 'L', 1)

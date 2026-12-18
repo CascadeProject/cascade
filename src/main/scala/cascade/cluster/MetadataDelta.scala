@@ -1,6 +1,7 @@
 package cascade.cluster
 
 import cascade.coordinator.{CoordinatorDelta, CoordinatorShardState}
+
 import scala.util.control.NonFatal
 
 /** An atomic coordinator-only transition in the existing ordered metadata quorum. */
@@ -21,18 +22,6 @@ final case class MetadataDelta(baseVersion: Long, baseCoordinatorVersion: Long, 
       }
 
 object MetadataDelta:
-  /** The next delta hashes the exact bytes reconstructed by the preceding voters. */
-  private[cluster] def forVoters(base: ClusterMetadata, next: CoordinatorMetadata): CoordinatorMetadata =
-    if base.featureLevels.contains(ClusterFeature.IndependentCoordinator) then next
-    else next.copy(
-      groupState = cascade.group.GroupCodec.encode(next.groupImage, legacy = true).toVector,
-      deliveryState = cascade.delivery.DeliveryCodec.encodeLegacy(next.deliveryImage).toVector
-    )
-
-  def enabled(metadata: ClusterMetadata): Boolean =
-    metadata.featureLevels.getOrElse(ClusterFeature.IncrementalCoordinator, 0.toShort) >= 1 &&
-      metadata.featureLevels.getOrElse(ClusterFeature.CoordinatorDeltas, 0.toShort) >= 1
-
   /** Structural changes and non-consecutive recovery always retain the full-snapshot path. */
   def between(base: ClusterMetadata, next: ClusterMetadata): Option[MetadataDelta] =
     if !enabled(base) || next.copy(version = base.version, coordinator = base.coordinator) != base then None
@@ -44,3 +33,15 @@ object MetadataDelta:
           .map(MetadataDelta(base.version, base.coordinator.version, base.fingerprint, _))
           .filter(_.applyTo(base).contains(next))
       catch case NonFatal(_) => None
+
+  def enabled(metadata: ClusterMetadata): Boolean =
+    metadata.featureLevels.getOrElse(ClusterFeature.IncrementalCoordinator, 0.toShort) >= 1 &&
+      metadata.featureLevels.getOrElse(ClusterFeature.CoordinatorDeltas, 0.toShort) >= 1
+
+  /** The next delta hashes the exact bytes reconstructed by the preceding voters. */
+  private[cluster] def forVoters(base: ClusterMetadata, next: CoordinatorMetadata): CoordinatorMetadata =
+    if base.featureLevels.contains(ClusterFeature.IndependentCoordinator) then next
+    else next.copy(
+      groupState = cascade.group.GroupCodec.encode(next.groupImage, legacy = true).toVector,
+      deliveryState = cascade.delivery.DeliveryCodec.encodeLegacy(next.deliveryImage).toVector
+    )

@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets
 import java.util.Arrays
 
 class ProtocolException(message: String) extends RuntimeException(message)
+
 final class CorruptRecordException(message: String) extends ProtocolException(message)
 
 /** A bounds-checked, allocation-conscious Kafka protocol reader. */
@@ -11,20 +12,11 @@ final class ByteCursor(private val bytes: Array[Byte]):
   private val MaximumCollectionElements = 1_000_000
   private var position = 0
 
-  def remaining: Int = bytes.length - position
   def offset: Int = position
 
-  private def requireBytes(count: Int): Unit =
-    if count < 0 || count > remaining then
-      throw ProtocolException(s"need $count bytes, only $remaining remain at offset $position")
-
-  def readByte(): Byte =
-    requireBytes(1)
-    val value = bytes(position)
-    position += 1
-    value
-
   def readBoolean(): Boolean = readByte() != 0
+
+  def readUnsignedShort(): Int = readShort() & 0xffff
 
   def readShort(): Short =
     requireBytes(2)
@@ -32,37 +24,13 @@ final class ByteCursor(private val bytes: Array[Byte]):
     position += 2
     value
 
-  def readUnsignedShort(): Int = readShort() & 0xffff
-
-  def readInt(): Int =
-    requireBytes(4)
-    val value =
-      ((bytes(position) & 0xff) << 24) |
-        ((bytes(position + 1) & 0xff) << 16) |
-        ((bytes(position + 2) & 0xff) << 8) |
-        (bytes(position + 3) & 0xff)
-    position += 4
-    value
+  def readUuid(): (Long, Long) = (readLong(), readLong())
 
   def readLong(): Long =
     requireBytes(8)
     val high = readInt().toLong & 0xffffffffL
     val low = readInt().toLong & 0xffffffffL
     (high << 32) | low
-
-  def readUuid(): (Long, Long) = (readLong(), readLong())
-
-  def readUnsignedVarInt(): Int =
-    var value = 0
-    var shift = 0
-    while shift < 35 do
-      val current = readByte() & 0xff
-      if shift == 28 && (current & 0x78) != 0 then
-        throw ProtocolException("unsigned varint exceeds signed JVM integer range")
-      value |= (current & 0x7f) << shift
-      if (current & 0x80) == 0 then return value
-      shift += 7
-    throw ProtocolException("unsigned varint is longer than five bytes")
 
   def readString(): String =
     val length = readShort().toInt
@@ -111,6 +79,16 @@ final class ByteCursor(private val bytes: Array[Byte]):
     validateCollectionLength(length)
     Vector.fill(length)(readElement)
 
+  def readInt(): Int =
+    requireBytes(4)
+    val value =
+      ((bytes(position) & 0xff) << 24) |
+        ((bytes(position + 1) & 0xff) << 16) |
+        ((bytes(position + 2) & 0xff) << 8) |
+        (bytes(position + 3) & 0xff)
+    position += 4
+    value
+
   def readNullableArray[A](readElement: => A): Option[Vector[A]] =
     val length = readInt()
     if length == -1 then None
@@ -125,6 +103,34 @@ final class ByteCursor(private val bytes: Array[Byte]):
     val length = encodedLength - 1
     validateCollectionLength(length)
     Vector.fill(length)(readElement)
+
+  private def validateCollectionLength(length: Int): Unit =
+    if length > MaximumCollectionElements then
+      throw ProtocolException(s"collection length $length exceeds safety limit $MaximumCollectionElements")
+
+  def readUnsignedVarInt(): Int =
+    var value = 0
+    var shift = 0
+    while shift < 35 do
+      val current = readByte() & 0xff
+      if shift == 28 && (current & 0x78) != 0 then
+        throw ProtocolException("unsigned varint exceeds signed JVM integer range")
+      value |= (current & 0x7f) << shift
+      if (current & 0x80) == 0 then return value
+      shift += 7
+    throw ProtocolException("unsigned varint is longer than five bytes")
+
+  def readByte(): Byte =
+    requireBytes(1)
+    val value = bytes(position)
+    position += 1
+    value
+
+  private def requireBytes(count: Int): Unit =
+    if count < 0 || count > remaining then
+      throw ProtocolException(s"need $count bytes, only $remaining remain at offset $position")
+
+  def remaining: Int = bytes.length - position
 
   def readCompactNullableArray[A](readElement: => A): Option[Vector[A]] =
     val encodedLength = readUnsignedVarInt()
@@ -151,10 +157,6 @@ final class ByteCursor(private val bytes: Array[Byte]):
 
   private def decodeUtf8(value: Array[Byte]): String = new String(value, StandardCharsets.UTF_8)
 
-  private def validateCollectionLength(length: Int): Unit =
-    if length > MaximumCollectionElements then
-      throw ProtocolException(s"collection length $length exceeds safety limit $MaximumCollectionElements")
-
 /** A growing big-endian Kafka protocol writer. */
 final class ByteWriter(initialCapacity: Int = 256):
   private var bytes = new Array[Byte](math.max(16, initialCapacity))
@@ -162,52 +164,19 @@ final class ByteWriter(initialCapacity: Int = 256):
 
   def size: Int = position
 
-  private def reserve(count: Int): Unit =
-    val required = position + count
-    if required > bytes.length then
-      var next = bytes.length
-      while next < required do next = Math.multiplyExact(next, 2)
-      bytes = Arrays.copyOf(bytes, next)
-
-  def writeByte(value: Int): this.type =
-    reserve(1)
-    bytes(position) = value.toByte
-    position += 1
-    this
-
   def writeBoolean(value: Boolean): this.type = writeByte(if value then 1 else 0)
-
-  def writeShort(value: Int): this.type =
-    reserve(2)
-    bytes(position) = (value >>> 8).toByte
-    bytes(position + 1) = value.toByte
-    position += 2
-    this
-
-  def writeInt(value: Int): this.type =
-    reserve(4)
-    bytes(position) = (value >>> 24).toByte
-    bytes(position + 1) = (value >>> 16).toByte
-    bytes(position + 2) = (value >>> 8).toByte
-    bytes(position + 3) = value.toByte
-    position += 4
-    this
-
-  def writeLong(value: Long): this.type =
-    writeInt((value >>> 32).toInt)
-    writeInt(value.toInt)
 
   def writeUuid(mostSignificantBits: Long, leastSignificantBits: Long): this.type =
     writeLong(mostSignificantBits)
     writeLong(leastSignificantBits)
 
-  def writeUnsignedVarInt(value: Int): this.type =
-    if value < 0 then throw IllegalArgumentException("unsigned varint cannot be negative")
-    var remaining = value
-    while (remaining & 0xffffff80) != 0 do
-      writeByte((remaining & 0x7f) | 0x80)
-      remaining >>>= 7
-    writeByte(remaining)
+  def writeLong(value: Long): this.type =
+    writeInt((value >>> 32).toInt)
+    writeInt(value.toInt)
+
+  def writeNullableString(value: Option[String]): this.type = value match
+    case None => writeShort(-1)
+    case Some(text) => writeString(text)
 
   def writeString(value: String): this.type =
     val encoded = value.getBytes(StandardCharsets.UTF_8)
@@ -215,9 +184,12 @@ final class ByteWriter(initialCapacity: Int = 256):
     writeShort(encoded.length)
     writeBytes(encoded)
 
-  def writeNullableString(value: Option[String]): this.type = value match
-    case None       => writeShort(-1)
-    case Some(text) => writeString(text)
+  def writeShort(value: Int): this.type =
+    reserve(2)
+    bytes(position) = (value >>> 8).toByte
+    bytes(position + 1) = value.toByte
+    position += 2
+    this
 
   def writeCompactString(value: String): this.type =
     val encoded = value.getBytes(StandardCharsets.UTF_8)
@@ -231,12 +203,6 @@ final class ByteWriter(initialCapacity: Int = 256):
       writeUnsignedVarInt(encoded.length + 1)
       writeBytes(encoded)
 
-  def writeBytes(value: Array[Byte]): this.type =
-    reserve(value.length)
-    System.arraycopy(value, 0, bytes, position, value.length)
-    position += value.length
-    this
-
   def writeNullableBytes(value: Option[Array[Byte]]): this.type = value match
     case None => writeInt(-1)
     case Some(payload) =>
@@ -249,9 +215,45 @@ final class ByteWriter(initialCapacity: Int = 256):
       writeUnsignedVarInt(payload.length + 1)
       writeBytes(payload)
 
+  def writeUnsignedVarInt(value: Int): this.type =
+    if value < 0 then throw IllegalArgumentException("unsigned varint cannot be negative")
+    var remaining = value
+    while (remaining & 0xffffff80) != 0 do
+      writeByte((remaining & 0x7f) | 0x80)
+      remaining >>>= 7
+    writeByte(remaining)
+
+  def writeByte(value: Int): this.type =
+    reserve(1)
+    bytes(position) = value.toByte
+    position += 1
+    this
+
   def writeByteArray(value: Array[Byte]): this.type =
     writeInt(value.length)
     writeBytes(value)
+
+  def writeBytes(value: Array[Byte]): this.type =
+    reserve(value.length)
+    System.arraycopy(value, 0, bytes, position, value.length)
+    position += value.length
+    this
+
+  def writeInt(value: Int): this.type =
+    reserve(4)
+    bytes(position) = (value >>> 24).toByte
+    bytes(position + 1) = (value >>> 16).toByte
+    bytes(position + 2) = (value >>> 8).toByte
+    bytes(position + 3) = value.toByte
+    position += 4
+    this
+
+  private def reserve(count: Int): Unit =
+    val required = position + count
+    if required > bytes.length then
+      var next = bytes.length
+      while next < required do next = Math.multiplyExact(next, 2)
+      bytes = Arrays.copyOf(bytes, next)
 
   def writeArray[A](values: Iterable[A])(writeElement: A => Unit): this.type =
     writeInt(values.size)

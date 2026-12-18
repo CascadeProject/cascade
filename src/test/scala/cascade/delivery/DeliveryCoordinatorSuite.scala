@@ -5,10 +5,11 @@ import cascade.cluster.{ReplicatedAppendResult, ReplicatedAppender}
 import cascade.coordinator.CoordinatorCheckpoint
 import cascade.group.{CommittedOffset, GroupCoordinator, GroupOffsetKey, OffsetCommitValue}
 import cascade.protocol.Errors
-import cascade.storage.{CleanupPolicy, FlushPolicy, RecordBatch, StorageLifecycleConfig, TopicPartition, TopicRegistry}
+import cascade.storage.*
+import munit.FunSuite
+
 import java.nio.file.Files
 import java.util.concurrent.{CountDownLatch, Executors, TimeUnit}
-import munit.FunSuite
 import scala.jdk.CollectionConverters.*
 
 final class DeliveryCoordinatorSuite extends FunSuite:
@@ -68,12 +69,12 @@ final class DeliveryCoordinatorSuite extends FunSuite:
           30_000,
           new ReplicatedAppender:
             override def append(
-                topic: String,
-                partition: Int,
-                records: Array[Byte],
-                acknowledgements: Short,
-                timeoutMillis: Int
-            ): ReplicatedAppendResult =
+                                 topic: String,
+                                 partition: Int,
+                                 records: Array[Byte],
+                                 acknowledgements: Short,
+                                 timeoutMillis: Int
+                               ): ReplicatedAppendResult =
               val result = registry.partition(topic, partition).get.append(records)
               ReplicatedAppendResult(Errors.None, result.baseOffset)
         )
@@ -290,17 +291,20 @@ final class DeliveryCoordinatorSuite extends FunSuite:
             30_000,
             new ReplicatedAppender:
               override def append(
-                  topic: String,
-                  partition: Int,
-                  records: Array[Byte],
-                  acknowledgements: Short,
-                  timeoutMillis: Int
-              ): ReplicatedAppendResult =
+                                   topic: String,
+                                   partition: Int,
+                                   records: Array[Byte],
+                                   acknowledgements: Short,
+                                   timeoutMillis: Int
+                                 ): ReplicatedAppendResult =
                 val result = registry.partition(topic, partition).get.append(records)
-                ReplicatedAppendResult(Errors.None, result.baseOffset),
-            TransactionProtocol.Version2
-          ).errorCode,
-          Errors.None
+                ReplicatedAppendResult(Errors.None, result.baseOffset)
+
+              ,
+              TransactionProtocol.Version2
+        ).errorCode
+        ,
+        Errors.None
         )
 
         val replacement = delivery.initProducerId(Some("tv2-reinitialize"), 30_000)
@@ -431,15 +435,17 @@ final class DeliveryCoordinatorSuite extends FunSuite:
           30_000,
           new ReplicatedAppender:
             override def append(
-                topic: String,
-                partition: Int,
-                records: Array[Byte],
-                acknowledgements: Short,
-                timeoutMillis: Int
-            ): ReplicatedAppendResult =
+                                 topic: String,
+                                 partition: Int,
+                                 records: Array[Byte],
+                                 acknowledgements: Short,
+                                 timeoutMillis: Int
+                               ): ReplicatedAppendResult =
               val result = registry.partition(topic, partition).get.append(records)
-              ReplicatedAppendResult(Errors.None, result.baseOffset),
-          TransactionProtocol.Version2
+              ReplicatedAppendResult(Errors.None, result.baseOffset)
+
+            ,
+            TransactionProtocol.Version2
         )
         assertEquals(appended, DeliveryAppendResult(Errors.None, 0L))
         val active = delivery.image.activeByTransactionalId("tv2-implicit")
@@ -464,17 +470,19 @@ final class DeliveryCoordinatorSuite extends FunSuite:
           30_000,
           new ReplicatedAppender:
             override def append(
-                topic: String,
-                partition: Int,
-                records: Array[Byte],
-                acknowledgements: Short,
-                timeoutMillis: Int
-            ): ReplicatedAppendResult =
+                                 topic: String,
+                                 partition: Int,
+                                 records: Array[Byte],
+                                 acknowledgements: Short,
+                                 timeoutMillis: Int
+                               ): ReplicatedAppendResult =
               val concurrentlyInstalled = delivery.snapshotBytes.toVector
               delivery.installSnapshot(concurrentlyInstalled)
               val result = registry.partition(topic, partition).get.append(records)
-              ReplicatedAppendResult(Errors.None, result.baseOffset),
-          TransactionProtocol.Version2
+              ReplicatedAppendResult(Errors.None, result.baseOffset)
+
+            ,
+            TransactionProtocol.Version2
         )
         assertEquals(appended, DeliveryAppendResult(Errors.None, 0L))
         assertEquals(
@@ -691,12 +699,12 @@ final class DeliveryCoordinatorSuite extends FunSuite:
         val endStarted = CountDownLatch(1)
         val appender = new ReplicatedAppender:
           override def append(
-              topic: String,
-              partition: Int,
-              records: Array[Byte],
-              acknowledgements: Short,
-              timeoutMillis: Int
-          ): ReplicatedAppendResult =
+                               topic: String,
+                               partition: Int,
+                               records: Array[Byte],
+                               acknowledgements: Short,
+                               timeoutMillis: Int
+                             ): ReplicatedAppendResult =
             appendEntered.countDown()
             if !releaseAppend.await(5L, TimeUnit.SECONDS) then throw IllegalStateException("append release timed out")
             ReplicatedAppendResult(Errors.None, 0L)
@@ -774,12 +782,12 @@ final class DeliveryCoordinatorSuite extends FunSuite:
           30_000,
           new ReplicatedAppender:
             override def append(
-                topic: String,
-                partition: Int,
-                records: Array[Byte],
-                acknowledgements: Short,
-                timeoutMillis: Int
-            ): ReplicatedAppendResult = ReplicatedAppendResult(Errors.None, 0L)
+                                 topic: String,
+                                 partition: Int,
+                                 records: Array[Byte],
+                                 acknowledgements: Short,
+                                 timeoutMillis: Int
+                               ): ReplicatedAppendResult = ReplicatedAppendResult(Errors.None, 0L)
         )
         assertEquals(appended.errorCode, Errors.None)
         val batch = RecordBatch.metadata(records)
@@ -978,12 +986,12 @@ final class DeliveryCoordinatorSuite extends FunSuite:
         30_000,
         new ReplicatedAppender:
           override def append(
-              topic: String,
-              partition: Int,
-              records: Array[Byte],
-              acknowledgements: Short,
-              timeoutMillis: Int
-          ): ReplicatedAppendResult = ReplicatedAppendResult(Errors.None, 0L)
+                               topic: String,
+                               partition: Int,
+                               records: Array[Byte],
+                               acknowledgements: Short,
+                               timeoutMillis: Int
+                             ): ReplicatedAppendResult = ReplicatedAppendResult(Errors.None, 0L)
       )
       assertEquals(appended.errorCode, Errors.CoordinatorNotAvailable)
       assertEquals(delivery.image.activeTransactions.head.ranges, Vector.empty)
@@ -1077,17 +1085,17 @@ final class DeliveryCoordinatorSuite extends FunSuite:
 
   private def localAppender(registry: TopicRegistry): ReplicatedAppender = new ReplicatedAppender:
     override def append(
-        topic: String,
-        partition: Int,
-        records: Array[Byte],
-        acknowledgements: Short,
-        timeoutMillis: Int
-    ): ReplicatedAppendResult =
+                         topic: String,
+                         partition: Int,
+                         records: Array[Byte],
+                         acknowledgements: Short,
+                         timeoutMillis: Int
+                       ): ReplicatedAppendResult =
       val result = registry.partition(topic, partition).getOrElse(fail("missing partition")).append(records)
       ReplicatedAppendResult(Errors.None, result.baseOffset)
 
   private def withCoordinator(directory: java.nio.file.Path)(
-      test: (DeliveryCoordinator, GroupCoordinator, TopicRegistry) => Unit
+    test: (DeliveryCoordinator, GroupCoordinator, TopicRegistry) => Unit
   ): Unit =
     val registry = TopicRegistry(directory.resolve("data"), 1024 * 1024, FlushPolicy.Sync)
     val groups = GroupCoordinator(directory.resolve("offsets.log"))

@@ -3,17 +3,17 @@ package cascade.coordinator
 import java.util.concurrent.atomic.LongAdder
 
 final case class CoordinatorReadSnapshot(
-    offsetSnapshots: Long = 0L,
-    offsetKeys: Long = 0L,
-    stableOffsetSnapshots: Long = 0L,
-    transactionVisibilitySnapshots: Long = 0L,
-    groupListSnapshots: Long = 0L,
-    groupListEntries: Long = 0L,
-    groupDescribeSnapshots: Long = 0L,
-    groupDescribeHits: Long = 0L,
-    groupDeleteAttempts: Long = 0L,
-    groupDeleteFailures: Long = 0L
-)
+                                          offsetSnapshots: Long = 0L,
+                                          offsetKeys: Long = 0L,
+                                          stableOffsetSnapshots: Long = 0L,
+                                          transactionVisibilitySnapshots: Long = 0L,
+                                          groupListSnapshots: Long = 0L,
+                                          groupListEntries: Long = 0L,
+                                          groupDescribeSnapshots: Long = 0L,
+                                          groupDescribeHits: Long = 0L,
+                                          groupDeleteAttempts: Long = 0L,
+                                          groupDeleteFailures: Long = 0L
+                                        )
 
 /** Bounded-cardinality counters for coordinator reads served from acknowledged views. */
 final class CoordinatorReadMetrics:

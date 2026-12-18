@@ -1,20 +1,21 @@
 package cascade.broker
 
-import cascade.security.*
 import cascade.protocol.*
+import cascade.security.*
+import munit.FunSuite
+import org.apache.kafka.clients.CommonClientConfigs
+import org.apache.kafka.clients.admin.{Admin, AdminClientConfig}
+import org.apache.kafka.clients.producer.{KafkaProducer, ProducerConfig, ProducerRecord}
+import org.apache.kafka.common.config.{SaslConfigs, SslConfigs}
+import org.apache.kafka.common.errors.TopicAuthorizationException
+import org.apache.kafka.common.serialization.ByteArraySerializer
+
 import java.io.{BufferedInputStream, BufferedOutputStream, DataInputStream, DataOutputStream}
 import java.net.Socket
 import java.nio.file.Files
 import java.time.Duration
 import java.util.Properties
 import java.util.concurrent.TimeUnit
-import munit.FunSuite
-import org.apache.kafka.clients.admin.{Admin, AdminClientConfig}
-import org.apache.kafka.clients.CommonClientConfigs
-import org.apache.kafka.clients.producer.{KafkaProducer, ProducerConfig, ProducerRecord}
-import org.apache.kafka.common.config.{SaslConfigs, SslConfigs}
-import org.apache.kafka.common.errors.TopicAuthorizationException
-import org.apache.kafka.common.serialization.ByteArraySerializer
 
 final class SecurityIntegrationSuite extends FunSuite:
   test("Kafka clients negotiate TLS with the broker") {
@@ -524,6 +525,7 @@ final class SecurityIntegrationSuite extends FunSuite:
     val acls = directory.resolve("acls.conf")
     val password = "acl-rotation-password".toCharArray
     Files.writeString(credentials, s"alice=${CredentialHash.create(password, CredentialHash.MinimumIterations)}\n")
+
     def writeAcl(effect: String): Unit =
       Files.writeString(
         acls,
@@ -532,6 +534,7 @@ final class SecurityIntegrationSuite extends FunSuite:
            |$effect alice Write Topic rotating
            |""".stripMargin
       ): Unit
+
     writeAcl("allow")
     val broker = KafkaBroker(
       BrokerConfig(

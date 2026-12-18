@@ -60,8 +60,10 @@ final class ClusterComponentsSuite extends FunSuite:
     val format10 = format9.updated(ClusterFeature.IncrementalCoordinator, 1.toShort)
     val format11 = format10.updated(ClusterFeature.ShardObjectStorage, 1.toShort)
     val keys = Vector(CoordinatorKey.group("rolling-progress"), CoordinatorKey.transaction("rolling-progress"))
+
     def route(key: CoordinatorKey, features: Map[String, Short]) =
       CoordinatorRouter.owner(key, true, nodes(2), Some(nodes.head), membership, Set.empty, features)
+
     val legacy = CoordinatorRouting.owner("rolling-progress", nodes)
     assertNotEquals(legacy, CoordinatorRouting.owner(keys.head.routingKey, nodes))
     keys.foreach { key =>

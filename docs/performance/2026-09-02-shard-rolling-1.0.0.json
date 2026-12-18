@@ -1,1 +1,28 @@
-{"status":"passed","started_at":"2026-09-02T19:04:44.938910700Z","elapsed_seconds":8.953,"old_version":"1.0.0","old_revision":"c61264bf304719403b77c9b60709801be544373e","old_artifact_sha256":"e9f9f925e8e00afd241d89c41a78c35d7d3d196fc3f43548ef772cb275affb4c","current_version":"1.3.0-SNAPSHOT","current_revision":"a43e8a8786fcb2ec6743f148aacd705002ab1b32+working-tree","current_artifact_sha256":"7392e74b0aa7ed0690d74190cb5a7bf53f7acfb4df1d65451d3957b73050798b","records":40,"rollback_succeeded":true,"features_activated":true,"downgrade_rejected":true,"phases":["1.0.0-baseline","upgrade-node-3","rollback-node-3-before-activation","upgrade-node-3-again","upgrade-node-2","upgrade-node-1-and-activate","reject-downgrade-after-activation","traffic-after-rejected-downgrade","recover-node-3-on-1.3.0-SNAPSHOT","exact-consume-after-rolling-campaign"],"error":null}
+{
+  "status": "passed",
+  "started_at": "2026-09-02T19:04:44.938910700Z",
+  "elapsed_seconds": 8.953,
+  "old_version": "1.0.0",
+  "old_revision": "c61264bf304719403b77c9b60709801be544373e",
+  "old_artifact_sha256": "e9f9f925e8e00afd241d89c41a78c35d7d3d196fc3f43548ef772cb275affb4c",
+  "current_version": "1.3.0-SNAPSHOT",
+  "current_revision": "a43e8a8786fcb2ec6743f148aacd705002ab1b32+working-tree",
+  "current_artifact_sha256": "7392e74b0aa7ed0690d74190cb5a7bf53f7acfb4df1d65451d3957b73050798b",
+  "records": 40,
+  "rollback_succeeded": true,
+  "features_activated": true,
+  "downgrade_rejected": true,
+  "phases": [
+    "1.0.0-baseline",
+    "upgrade-node-3",
+    "rollback-node-3-before-activation",
+    "upgrade-node-3-again",
+    "upgrade-node-2",
+    "upgrade-node-1-and-activate",
+    "reject-downgrade-after-activation",
+    "traffic-after-rejected-downgrade",
+    "recover-node-3-on-1.3.0-SNAPSHOT",
+    "exact-consume-after-rolling-campaign"
+  ],
+  "error": null
+}

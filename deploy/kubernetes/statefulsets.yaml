@@ -124,19 +124,19 @@ spec:
               containerPort: 9404
           startupProbe:
             exec:
-              command: [/opt/java/bin/java, -cp, /opt/cascade/lib/*, cascade.operations.ContainerHealthCheck]
+              command: [ /opt/java/bin/java, -cp, /opt/cascade/lib/*, cascade.operations.ContainerHealthCheck ]
             failureThreshold: 60
             periodSeconds: 5
             timeoutSeconds: 3
           readinessProbe:
             exec:
-              command: [/opt/java/bin/java, -cp, /opt/cascade/lib/*, cascade.operations.ContainerHealthCheck]
+              command: [ /opt/java/bin/java, -cp, /opt/cascade/lib/*, cascade.operations.ContainerHealthCheck ]
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 3
           livenessProbe:
             exec:
-              command: [/opt/java/bin/java, -cp, /opt/cascade/lib/*, cascade.operations.ContainerHealthCheck, /live]
+              command: [ /opt/java/bin/java, -cp, /opt/cascade/lib/*, cascade.operations.ContainerHealthCheck, /live ]
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 6
@@ -150,7 +150,7 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
-              drop: [ALL]
+              drop: [ ALL ]
             readOnlyRootFilesystem: true
           volumeMounts:
             - name: data
@@ -190,7 +190,7 @@ spec:
     - metadata:
         name: data
       spec:
-        accessModes: [ReadWriteOnce]
+        accessModes: [ ReadWriteOnce ]
         resources:
           requests:
             storage: 100Gi
@@ -321,19 +321,19 @@ spec:
               containerPort: 9404
           startupProbe:
             exec:
-              command: [/opt/java/bin/java, -cp, /opt/cascade/lib/*, cascade.operations.ContainerHealthCheck]
+              command: [ /opt/java/bin/java, -cp, /opt/cascade/lib/*, cascade.operations.ContainerHealthCheck ]
             failureThreshold: 60
             periodSeconds: 5
             timeoutSeconds: 3
           readinessProbe:
             exec:
-              command: [/opt/java/bin/java, -cp, /opt/cascade/lib/*, cascade.operations.ContainerHealthCheck]
+              command: [ /opt/java/bin/java, -cp, /opt/cascade/lib/*, cascade.operations.ContainerHealthCheck ]
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 3
           livenessProbe:
             exec:
-              command: [/opt/java/bin/java, -cp, /opt/cascade/lib/*, cascade.operations.ContainerHealthCheck, /live]
+              command: [ /opt/java/bin/java, -cp, /opt/cascade/lib/*, cascade.operations.ContainerHealthCheck, /live ]
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 6
@@ -347,7 +347,7 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
-              drop: [ALL]
+              drop: [ ALL ]
             readOnlyRootFilesystem: true
           volumeMounts:
             - name: data
@@ -387,7 +387,7 @@ spec:
     - metadata:
         name: data
       spec:
-        accessModes: [ReadWriteOnce]
+        accessModes: [ ReadWriteOnce ]
         resources:
           requests:
             storage: 100Gi
@@ -518,19 +518,19 @@ spec:
               containerPort: 9404
           startupProbe:
             exec:
-              command: [/opt/java/bin/java, -cp, /opt/cascade/lib/*, cascade.operations.ContainerHealthCheck]
+              command: [ /opt/java/bin/java, -cp, /opt/cascade/lib/*, cascade.operations.ContainerHealthCheck ]
             failureThreshold: 60
             periodSeconds: 5
             timeoutSeconds: 3
           readinessProbe:
             exec:
-              command: [/opt/java/bin/java, -cp, /opt/cascade/lib/*, cascade.operations.ContainerHealthCheck]
+              command: [ /opt/java/bin/java, -cp, /opt/cascade/lib/*, cascade.operations.ContainerHealthCheck ]
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 3
           livenessProbe:
             exec:
-              command: [/opt/java/bin/java, -cp, /opt/cascade/lib/*, cascade.operations.ContainerHealthCheck, /live]
+              command: [ /opt/java/bin/java, -cp, /opt/cascade/lib/*, cascade.operations.ContainerHealthCheck, /live ]
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 6
@@ -544,7 +544,7 @@ spec:
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
-              drop: [ALL]
+              drop: [ ALL ]
             readOnlyRootFilesystem: true
           volumeMounts:
             - name: data
@@ -584,7 +584,7 @@ spec:
     - metadata:
         name: data
       spec:
-        accessModes: [ReadWriteOnce]
+        accessModes: [ ReadWriteOnce ]
         resources:
           requests:
             storage: 100Gi

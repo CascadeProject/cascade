@@ -1,17 +1,18 @@
 package cascade.backup
 
-import cascade.coordinator.CoordinatorProbe
 import cascade.cluster.InternalApi
+import cascade.coordinator.CoordinatorProbe
 import cascade.fault.{FaultCluster, FaultSelector}
+import munit.FunSuite
+import org.apache.kafka.clients.admin.{Admin, NewTopic}
+import org.apache.kafka.clients.producer.{KafkaProducer, ProducerConfig, ProducerRecord}
+import org.apache.kafka.common.serialization.ByteArraySerializer
+
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.time.Duration
 import java.util.Properties
 import java.util.concurrent.TimeUnit
-import munit.FunSuite
-import org.apache.kafka.clients.admin.{Admin, NewTopic}
-import org.apache.kafka.clients.producer.{KafkaProducer, ProducerConfig, ProducerRecord}
-import org.apache.kafka.common.serialization.ByteArraySerializer
 
 final class ClusterSnapshotIntegrationSuite extends FunSuite:
   test("three voters publish one fenced and independently verifiable cluster snapshot") {
