@@ -148,7 +148,7 @@ final class PrometheusMetricsSuite extends FunSuite:
     assert(!output.contains("transactional_id="))
   }
 
-  private val snapshot = BrokerMetricsSnapshot(
+  private lazy val snapshot = BrokerMetricsSnapshot(
     nodeId = 7,
     uptimeMillis = 2500L,
     running = true,

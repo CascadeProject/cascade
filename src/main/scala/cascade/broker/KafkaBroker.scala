@@ -70,6 +70,7 @@ final class KafkaBroker(
   )
   private val requestAdmission = RequestAdmission(config.security.resources.maxInFlightRequests)
   private val snapshotBarrier = SnapshotRequestBarrier()
+  @volatile private var clusterManager: ClusterManager | Null = null
   private val requestQuota = RequestQuota(
     config.security.resources.requestBytesPerSecond,
     config.security.resources.requestBurstBytes,
@@ -126,7 +127,6 @@ final class KafkaBroker(
   )
   @volatile private var acceptThread: Thread | Null = null
   @volatile private var handler: RequestHandler | Null = null
-  @volatile private var clusterManager: ClusterManager | Null = null
   @volatile private var replicationManager: ReplicationManager | Null = null
   @volatile private var deliveryCoordinator: DeliveryCoordinator | Null = null
   @volatile private var coordinatorStateMachine: CoordinatorStateMachine | Null = null
