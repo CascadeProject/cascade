@@ -4,6 +4,11 @@ Thanks for helping me improve Cascade.
 
 Please run `sbt test` before opening a pull request. CI also runs `clean coverage test coverageReport`, requires at least 84% statement and 69% branch coverage, and archives the HTML, XML, and Cobertura reports. I treat those numbers as regression floors, not a reason to write assertion-free tests for uncovered lines.
 
+I keep **Reformat code** enabled in IntelliJ IDEA, but turn off **Rearrange code** in Settings → Tools → Actions on Save
+and in the Reformat File and commit dialogs. Moving a field in a Scala class can change what runs during construction.
+Check indentation in Scala 3 blocks too. The build treats unsafe initialization warnings as errors, but it can't prove
+the order of filesystem operations or thread starts. See the [regression checks](docs/REGRESSION.md) after a bulk edit.
+
 Before sending a protocol, release, client, or build change, I also run:
 
 ```bash
