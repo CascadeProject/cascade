@@ -74,15 +74,18 @@ final class CoordinatorDeltaBatcherSuite extends FunSuite:
         maxPendingBytes = 1024L, lingerMillis = 0L, queueTimeoutMillis = 2000L),
       deltas =>
         entered.countDown()
-        assert(release.await(2L, TimeUnit.SECONDS))
+        // The test thread owns the release, including on assertion failure.
+        // Do not call munit or race the queue deadline on the publisher thread.
+        release.await()
         Vector.fill(deltas.size)(Errors.None)
     )
-    val executor = Executors.newSingleThreadExecutor()
+    val executor = Executors.newFixedThreadPool(2)
     try
       assertEquals(batcher.submit(delta(0, 2000)), Errors.InvalidRequest)
       val admitted = executor.submit[Short](() => batcher.submit(delta(1)))
       assert(entered.await(1L, TimeUnit.SECONDS))
-      assertEquals(batcher.submit(delta(2)), Errors.RequestTimedOut)
+      val excess = executor.submit[Short](() => batcher.submit(delta(2)))
+      assertEquals(excess.get(1L, TimeUnit.SECONDS), Errors.RequestTimedOut)
       release.countDown()
       assertEquals(admitted.get(2L, TimeUnit.SECONDS), Errors.None)
       val snapshot = batcher.snapshot
@@ -105,7 +108,7 @@ final class CoordinatorDeltaBatcherSuite extends FunSuite:
       deltas =>
         calls.incrementAndGet(): Unit
         entered.countDown()
-        assert(release.await(2L, TimeUnit.SECONDS))
+        release.await()
         Vector.fill(deltas.size)(Errors.None)
     )
     val executor = Executors.newFixedThreadPool(2)
