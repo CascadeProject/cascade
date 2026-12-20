@@ -442,6 +442,10 @@ final class DeliveryCoordinator(
           DeliveryAppendResult(Errors.InvalidTxnState, -1L)
         else fromReplication(replication.append(topic, partition, records, acknowledgements, timeoutMillis))
       else
+        // A duplicate may return its original offset without ever reaching replication.append.
+        // Reject stale routing before consulting local producer history or reserving a transaction.
+        val routingError = replication.produceError(topic, partition)
+        if routingError != Errors.None then return DeliveryAppendResult(routingError, -1L)
         val span = batches.last.lastOffset - batches.head.baseOffset
         val validation = stateLock.exclusive {
           expireTransactionsLocked(System.currentTimeMillis())

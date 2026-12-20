@@ -18,6 +18,9 @@ private final case class ReplicaRecoveryProbe(
                                              )
 
 trait ReplicatedAppender:
+  /** Local appenders have no remote leader. Clustered appenders also guard duplicate acknowledgements. */
+  def produceError(topic: String, partition: Int): Short = Errors.None
+
   def append(
               topic: String,
               partition: Int,
@@ -41,6 +44,9 @@ final class ReplicationManager(
   private val recoveries = ConcurrentHashMap[String, ConcurrentHashMap[Int, Int]]()
   private val closed = AtomicBoolean(false)
 
+  override def produceError(topic: String, partition: Int): Short =
+    cluster.clientLeaderError(topic, partition)
+
   def append(
               topic: String,
               partition: Int,
@@ -56,19 +62,17 @@ final class ReplicationManager(
             ReplicatedAppendResult(Errors.None, result.baseOffset)
           catch case _: StoragePressureException => ReplicatedAppendResult(Errors.KafkaStorageError, -1L)
         case None => ReplicatedAppendResult(Errors.UnknownTopicOrPartition, -1L)
-    else if cluster.isBrokerFenced then ReplicatedAppendResult(Errors.BrokerNotAvailable, -1L)
     else
-      cluster.partition(topic, partition) match
-        case None => ReplicatedAppendResult(Errors.UnknownTopicOrPartition, -1L)
-        case Some(metadata) if metadata.leaderId != config.nodeId =>
-          ReplicatedAppendResult(Errors.NotLeaderOrFollower, -1L)
-        case Some(metadata) =>
-          val lock = partitionLocks.computeIfAbsent(partitionKey(topic, partition), _ => IoLock())
-          lock.exclusive {
-            if Option(recoveries.get(partitionKey(topic, partition))).exists(!_.isEmpty) then
-              ReplicatedAppendResult(Errors.ReplicaNotAvailable, -1L)
-            else appendAsLeader(topic, partition, records, acknowledgements, timeoutMillis, metadata)
-          }
+      val key = partitionKey(topic, partition)
+      val lock = partitionLocks.computeIfAbsent(key, _ => IoLock())
+      lock.exclusive {
+        // A recovery or cleanup may have held the lock across a leadership or ISR change.
+        cluster.clientLeader(topic, partition) match
+          case Left(error) => ReplicatedAppendResult(error, -1L)
+          case Right(_) if Option(recoveries.get(key)).exists(!_.isEmpty) =>
+            ReplicatedAppendResult(Errors.ReplicaNotAvailable, -1L)
+          case Right(metadata) => appendAsLeader(topic, partition, records, acknowledgements, timeoutMillis, metadata)
+      }
 
   private def appendAsLeader(
                               topic: String,

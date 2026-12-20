@@ -36,7 +36,8 @@ final class MetadataVersionIntegrationSuite extends FunSuite:
       assertEquals(missing.partitions().size(), 0)
     }
 
-  private def metadata(port: Int, version: Short, names: Vector[String], autoCreate: Boolean): MetadataResponseData =
+  private def metadata(port: Int, version: Short, names: Vector[String], autoCreate: Boolean,
+                       expectDisconnect: Boolean = false): MetadataResponseData =
     val data = MetadataRequestData().setAllowAutoTopicCreation(autoCreate)
       .setTopics(names.map(name => MetadataRequestData.MetadataRequestTopic().setName(name)).asJava)
     val body = MessageUtil.toByteBufferAccessor(data, version).buffer()
@@ -57,6 +58,7 @@ final class MetadataVersionIntegrationSuite extends FunSuite:
       if version >= 9 then assertEquals(buffer.get(), 0.toByte)
       val decoded = MetadataResponseData(ByteBufferAccessor(buffer), version)
       assertEquals(buffer.remaining(), 0, s"unread bytes in Metadata v$version")
+      if expectDisconnect then assertEquals(input.read(), -1, "a fenced metadata connection remained sticky")
       decoded
     finally socket.close()
 
@@ -81,5 +83,28 @@ final class MetadataVersionIntegrationSuite extends FunSuite:
       cluster.startAll()
       CoordinatorProbe.activate(cluster.bootstrapServers)
       verifyVersions(CoordinatorProbe.controller(cluster.nodes).port, "coordinator-qualification", 3)
+    finally cluster.close()
+  }
+
+  test("a fenced broker never advertises the stale partition leader in Metadata v4 through v12") {
+    val cluster = FaultCluster(3)
+    try
+      cluster.startAll()
+      CoordinatorProbe.activate(cluster.bootstrapServers)
+      val isolated = CoordinatorProbe.controller(cluster.nodes)
+      cluster.faults.partition(Set(isolated.id), cluster.runningNodeIds - isolated.id)
+      val deadline = System.nanoTime() + java.time.Duration.ofSeconds(10).toNanos
+      while !cluster.broker(isolated.id).metricsSnapshot.brokerFenced && System.nanoTime() < deadline do Thread.sleep(25L)
+      assert(cluster.broker(isolated.id).metricsSnapshot.brokerFenced)
+      (4 to 12).foreach { number =>
+        val response = metadata(isolated.port, number.toShort, Vector("coordinator-qualification"),
+          autoCreate = false, expectDisconnect = true)
+        assertEquals(response.brokers().size(), 3)
+        assertEquals(response.controllerId(), -1)
+        val partition = response.topics().asScala.head.partitions().get(0)
+        assertEquals(partition.errorCode(), Errors.LeaderNotAvailable)
+        assertEquals(partition.leaderId(), -1, s"Metadata v$number exposed a stale route")
+        assertEquals(partition.replicaNodes().size(), 3)
+      }
     finally cluster.close()
   }

@@ -295,18 +295,33 @@ final class ClusterManager(config: BrokerConfig, registry: TopicRegistry, localN
       image.featureLevels
     )
 
-  def isBrokerFenced: Boolean =
-    enabled && controllerLock.exclusive {
-      if !journalsHealthy then true
-      else
-        val now = System.nanoTime()
-        role match
-          case ControllerRole.Leader =>
-            !controllerReady || current.controllerTerm != currentTerm || leaseExpired(lastQuorumContactNanos, now)
-          case _ =>
-            !controllerReady || electedControllerId < 0 || current.controllerTerm != currentTerm ||
-              leaseExpired(lastControllerContactNanos, now)
+  def isBrokerFenced: Boolean = enabled && controllerLock.exclusive(brokerFencedLocked)
+
+  private def brokerFencedLocked: Boolean =
+    if !journalsHealthy then true
+    else
+      val now = System.nanoTime()
+      role match
+        case ControllerRole.Leader =>
+          !controllerReady || current.controllerTerm != currentTerm || leaseExpired(lastQuorumContactNanos, now)
+        case _ =>
+          !controllerReady || electedControllerId < 0 || current.controllerTerm != currentTerm ||
+            leaseExpired(lastControllerContactNanos, now)
+
+  /** Check lease and partition ownership in the same view. A stale client route must trigger
+   * Kafka metadata refresh, not the non-retriable BROKER_NOT_AVAILABLE used by peer RPCs.
+   */
+  private[cluster] def clientLeader(topic: String, index: Int): Either[Short, PartitionMetadata] =
+    controllerLock.exclusive {
+      if brokerFencedLocked then Left(Errors.NotLeaderOrFollower)
+      else partition(topic, index) match
+        case None => Left(Errors.UnknownTopicOrPartition)
+        case Some(metadata) if metadata.leaderId != config.nodeId => Left(Errors.NotLeaderOrFollower)
+        case Some(metadata) => Right(metadata)
     }
+
+  private[cascade] def clientLeaderError(topic: String, index: Int): Short =
+    if !enabled then Errors.None else clientLeader(topic, index).fold(identity, _ => Errors.None)
 
   private def leaseExpired(contactNanos: Long, nowNanos: Long): Boolean =
     !controllerElection.hasLease(contactNanos, nowNanos)

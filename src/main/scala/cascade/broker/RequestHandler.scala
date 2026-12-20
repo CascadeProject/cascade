@@ -971,9 +971,13 @@ final class RequestHandler(
             else registry.getOrCreate(name): Unit
         }
     }
+    val fenced = clusterManager.isBrokerFenced
+    // Kafka prefers an idle open connection for metadata refresh. Return the bootstrap
+    // peers, then release this connection so an isolated broker cannot pin the client.
+    if fenced then session.terminateAfterResponse()
+    if version >= 9 then return Some(flexibleMetadata(version, requestedTopics, session, fenced))
     val topicNames = requestedTopics.getOrElse(clusterManager.topicNames)
     val brokers = clusterManager.clusterNodes.map(config.clientNode)
-    if version >= 9 then return Some(flexibleMetadata(version, requestedTopics, session))
     val writer = ByteWriter()
     writer.writeInt(0) // throttle_time_ms
     writer.writeArray(brokers) { broker =>
@@ -983,7 +987,7 @@ final class RequestHandler(
       writer.writeNullableString(None)
     }
     writer.writeNullableString(Some("cascade-cluster"))
-    writer.writeInt(if clusterManager.isEnabled then clusterManager.controllerId else config.nodeId)
+    writer.writeInt(metadataController(fenced))
     writer.writeArray(topicNames) { topic =>
       val clusterTopic = clusterManager.topic(topic)
       val localPartitions = registry.partitions(topic)
@@ -998,11 +1002,11 @@ final class RequestHandler(
           writer.writeShort(Errors.None).writeString(topic).writeBoolean(topic.startsWith("__"))
           writer.writeArray(metadata.partitions) { partition =>
             val partitionError =
-              if clusterManager.isBrokerFenced || partition.leaderId < 0 then Errors.LeaderNotAvailable
+              if fenced || partition.leaderId < 0 then Errors.LeaderNotAvailable
               else Errors.None
             writer.writeShort(partitionError)
             writer.writeInt(partition.partition)
-            writer.writeInt(partition.leaderId)
+            writer.writeInt(if partitionError == Errors.None then partition.leaderId else -1)
             if version >= 7 then writer.writeInt(partition.leaderEpoch)
             writer.writeArray(partition.replicas)(writer.writeInt)
             writer.writeArray(partition.inSyncReplicas)(writer.writeInt)
@@ -1026,7 +1030,11 @@ final class RequestHandler(
     if version >= 8 then writer.writeInt(0)
     Some(writer.result())
 
-  private def flexibleMetadata(version: Short, requestedTopics: Option[Vector[String]], session: ConnectionSession): Array[Byte] =
+  private def metadataController(fenced: Boolean): Int =
+    if fenced then -1 else if clusterManager.isEnabled then clusterManager.controllerId else config.nodeId
+
+  private def flexibleMetadata(version: Short, requestedTopics: Option[Vector[String]], session: ConnectionSession,
+                               fenced: Boolean): Array[Byte] =
     val topicNames = requestedTopics.getOrElse(clusterManager.topicNames).filter(_.nonEmpty)
     val brokers = clusterManager.clusterNodes.map(config.clientNode)
     val writer = ByteWriter().writeInt(0)
@@ -1035,7 +1043,7 @@ final class RequestHandler(
         .writeCompactNullableString(None).writeEmptyTaggedFields(): Unit
     }
     writer.writeCompactNullableString(Some("cascade-cluster"))
-    writer.writeInt(if clusterManager.isEnabled then clusterManager.controllerId else config.nodeId)
+    writer.writeInt(metadataController(fenced))
     writer.writeCompactArray(topicNames) { topic =>
       val clusterTopic = clusterManager.topic(topic)
       val localPartitions = registry.partitions(topic)
@@ -1057,9 +1065,10 @@ final class RequestHandler(
         )
       writer.writeCompactArray(partitions) { partition =>
         val error =
-          if clusterManager.isEnabled && (clusterManager.isBrokerFenced || partition.leaderId < 0) then Errors.LeaderNotAvailable
+          if fenced || partition.leaderId < 0 then Errors.LeaderNotAvailable
           else Errors.None
-        writer.writeShort(error).writeInt(partition.partition).writeInt(partition.leaderId).writeInt(partition.leaderEpoch)
+        writer.writeShort(error).writeInt(partition.partition)
+          .writeInt(if error == Errors.None then partition.leaderId else -1).writeInt(partition.leaderEpoch)
         writer.writeCompactArray(partition.replicas)(writer.writeInt)
         writer.writeCompactArray(partition.inSyncReplicas)(writer.writeInt)
         writer.writeCompactArray(Vector.empty[Int])(writer.writeInt)
@@ -1778,6 +1787,10 @@ final class RequestHandler(
       if flexible then writer.writeEmptyTaggedFields()
       Some(writer.result())
 
+  private def readLeaderError(session: ConnectionSession, topic: String, index: Int): Short =
+    if !isAuthorized(session, AclOperation.Read, ResourceType.Topic, topic) then Errors.TopicAuthorizationFailed
+    else clusterManager.clientLeaderError(topic, index)
+
   private def fetch(cursor: ByteCursor, session: ConnectionSession): Option[Array[Byte]] =
     cursor.readInt() // replica_id
     cursor.readInt() // max_wait_ms
@@ -1801,15 +1814,8 @@ final class RequestHandler(
     val transactionView = Option.when(readCommitted)(deliveryCoordinator.acknowledgedReadView)
     val results = requests.map { case (topic, partitions) =>
       val values = partitions.map { case (index, offset, partitionMaxBytes) =>
-        val partitionMetadata = clusterManager.partition(topic, index)
-        if !isAuthorized(session, AclOperation.Read, ResourceType.Topic, topic) then
-          (index, Errors.TopicAuthorizationFailed, None)
-        else if clusterManager.isEnabled && clusterManager.isBrokerFenced then
-          (index, Errors.BrokerNotAvailable, None)
-        else if clusterManager.isEnabled && partitionMetadata.isEmpty then
-          (index, Errors.UnknownTopicOrPartition, None)
-        else if clusterManager.isEnabled && partitionMetadata.exists(_.leaderId != config.nodeId) then
-          (index, Errors.NotLeaderOrFollower, None)
+        val error = readLeaderError(session, topic, index)
+        if error != Errors.None then (index, error, None)
         else
           registry.partition(topic, index) match
             case None => (index, Errors.UnknownTopicOrPartition, None)
@@ -1861,15 +1867,9 @@ final class RequestHandler(
     writer.writeArray(requests) { case (topic, partitions) =>
       writer.writeString(topic)
       writer.writeArray(partitions) { case (index, timestamp) =>
-        val partitionMetadata = clusterManager.partition(topic, index)
-        if !isAuthorized(session, AclOperation.Read, ResourceType.Topic, topic) then
-          writer.writeInt(index).writeShort(Errors.TopicAuthorizationFailed).writeLong(-1L).writeLong(-1L): Unit
-        else if clusterManager.isEnabled && clusterManager.isBrokerFenced then
-          writer.writeInt(index).writeShort(Errors.BrokerNotAvailable).writeLong(-1L).writeLong(-1L): Unit
-        else if clusterManager.isEnabled && partitionMetadata.isEmpty then
-          writer.writeInt(index).writeShort(Errors.UnknownTopicOrPartition).writeLong(-1L).writeLong(-1L): Unit
-        else if clusterManager.isEnabled && partitionMetadata.exists(_.leaderId != config.nodeId) then
-          writer.writeInt(index).writeShort(Errors.NotLeaderOrFollower).writeLong(-1L).writeLong(-1L): Unit
+        val error = readLeaderError(session, topic, index)
+        if error != Errors.None then
+          writer.writeInt(index).writeShort(error).writeLong(-1L).writeLong(-1L): Unit
         else
           registry.partition(topic, index) match
             case Some(log) =>
@@ -2257,13 +2257,9 @@ final class RequestHandler(
     writer.writeCompactArray(requested) { case (topic, partitions) =>
       writer.writeCompactString(topic)
       writer.writeCompactArray(partitions) { partition =>
-        val metadata = clusterManager.partition(topic, partition)
+        val routingError = readLeaderError(session, topic, partition)
         val (error, producers) =
-          if !isAuthorized(session, AclOperation.Read, ResourceType.Topic, topic) then
-            Errors.TopicAuthorizationFailed -> Vector.empty
-          else if clusterManager.isEnabled && metadata.isEmpty then Errors.UnknownTopicOrPartition -> Vector.empty
-          else if clusterManager.isEnabled && metadata.exists(_.leaderId != config.nodeId) then
-            Errors.NotLeaderOrFollower -> Vector.empty
+          if routingError != Errors.None then routingError -> Vector.empty
           else deliveryCoordinator.describeProducers(topic, partition) match
             case Some(values) => Errors.None -> values
             case None => Errors.UnknownTopicOrPartition -> Vector.empty
