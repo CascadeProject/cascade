@@ -30,8 +30,8 @@ port 9404.
 
 ## Pull and run one broker
 
-I use `miladsade96/cascade:1.18.0` for `linux/amd64`. Before deployment I compare the Docker Hub index digest with
-the [tag's publication scan](releases/1.18.0.md) and pin that digest. The runtime manifest is a different digest.
+I use `miladsade96/cascade:1.18.1` for `linux/amd64`. Before deployment I compare the Docker Hub index digest with
+the [published release digest](https://github.com/CascadeProject/cascade/releases/tag/v1.18.1) and pin that digest. The runtime manifest is a different digest.
 I don't retag older releases or move `latest` implicitly.
 
 Release 1.3.0 includes [shard-object storage](shard-storage.md), [bounded offset batching](offset-batching.md),
@@ -42,9 +42,9 @@ published-image upgrade boundary.
 `deploy/VERSION` records that deployment pin separately from the source `VERSION`. Tests permit a different pin only for
 `-SNAPSHOT` development; a release must align both files, the manifests, and the documented image commands.
 
-For 1.18.0 I use `scripts/qualify-staged-clients.ps1 -BrokerImage miladsade96/cascade:1.18.0 -ExpectedVersion 1.18.0` to
+For 1.18.1 I use `scripts/qualify-staged-clients.ps1 -BrokerImage miladsade96/cascade:1.18.1 -ExpectedVersion 1.18.1` to
 test the actual minimal candidate image, with all five pinned clients and Java restart recovery. I also run the
-five-release Java client matrix and the 1.17.0-to-1.18.0 adjacent-image campaign. These gates check the image's own
+five-release Java client matrix and the 1.18.0-to-1.18.1 adjacent-image campaign. These gates check the image's own
 user, entry point, JVM configuration, health probe, durable volumes, mixed-image quorum, and idempotent retries rather
 than substituting a JDK runtime. `scripts/qualify-image-runtime.ps1` covers TLS/SASL, secure-peer, all-codec compaction,
 magic-v2 CRC regression tests, producer/transaction recovery, and replicated cleanup while `/tmp` remains `noexec`.
@@ -66,8 +66,8 @@ its [historical qualification report](performance/2026-09-02-incremental-coordin
 measurements of 1.3.0.
 
 ```bash
-docker pull miladsade96/cascade:1.18.0
-docker buildx imagetools inspect miladsade96/cascade:1.18.0
+docker pull miladsade96/cascade:1.18.1
+docker buildx imagetools inspect miladsade96/cascade:1.18.1
 docker volume create cascade-data
 docker run --detach \
   --name cascade \
@@ -80,7 +80,7 @@ docker run --detach \
   --memory 4g \
   --publish 9092:9092 \
   --mount type=volume,source=cascade-data,target=/var/lib/cascade \
-  miladsade96/cascade:1.18.0 \
+  miladsade96/cascade:1.18.1 \
   --host 0.0.0.0 \
   --port 9092 \
   --advertised-host localhost \
@@ -237,20 +237,20 @@ set -euo pipefail
 docker login --username YOUR_DOCKERHUB_USERNAME
 docker buildx build \
   --platform linux/amd64 \
-  --build-arg VERSION=1.18.0 \
+  --build-arg VERSION=1.18.1 \
   --build-arg REVISION=GIT_COMMIT_SHA \
-  --tag YOUR_DOCKERHUB_USERNAME/cascade:1.18.0 \
+  --tag YOUR_DOCKERHUB_USERNAME/cascade:1.18.1 \
   --provenance=mode=max \
   --sbom=true \
   --load \
   .
 # Complete runtime/client/cluster qualification before this release gate.
-expected="$(docker image inspect --format '{{.Id}}' YOUR_DOCKERHUB_USERNAME/cascade:1.18.0)"
-node scripts/qualify-image-security.mjs "$expected" 1.18.0 artifacts/security-new-run
+expected="$(docker image inspect --format '{{.Id}}' YOUR_DOCKERHUB_USERNAME/cascade:1.18.1)"
+node scripts/qualify-image-security.mjs "$expected" 1.18.1 artifacts/security-new-run
 # Fail if the version tag moved away from the successfully scanned image.
-test "$(docker image inspect --format '{{.Id}}' YOUR_DOCKERHUB_USERNAME/cascade:1.18.0)" = "$expected"
-docker push YOUR_DOCKERHUB_USERNAME/cascade:1.18.0
-actual="$(docker buildx imagetools inspect YOUR_DOCKERHUB_USERNAME/cascade:1.18.0 --format '{{json .Manifest}}' | jq -r .digest)"
+test "$(docker image inspect --format '{{.Id}}' YOUR_DOCKERHUB_USERNAME/cascade:1.18.1)" = "$expected"
+docker push YOUR_DOCKERHUB_USERNAME/cascade:1.18.1
+actual="$(docker buildx imagetools inspect YOUR_DOCKERHUB_USERNAME/cascade:1.18.1 --format '{{json .Manifest}}' | jq -r .digest)"
 test "$actual" = "$expected"
 ```
 

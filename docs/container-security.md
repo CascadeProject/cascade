@@ -5,7 +5,7 @@ replace a completed vulnerability assessment.
 
 ## Policy
 
-The 1.18.0 image pins the six runtime APKs explicitly.
+The 1.18.1 image pins the six runtime APKs explicitly.
 Only [musl](https://pkgs.alpinelinux.org/package/edge/main/x86_64/musl) uses the tagged Alpine edge repository
 (`1.2.6-r7`). The remaining packages, including [tzdata](https://pkgs.alpinelinux.org/package/v3.24/main/x86_64/tzdata)
 `2026f-r0`, come from the stable 3.24 repositories. An upstream package replacement must fail the build until I review
@@ -36,7 +36,7 @@ establish exploitability.
 
 ```bash
 node --test scripts/qualify-image-security.test.mjs
-node scripts/qualify-image-security.mjs miladsade96/cascade:1.18.0 1.18.0 artifacts/security-unique-run
+node scripts/qualify-image-security.mjs miladsade96/cascade:1.18.1 1.18.1 artifacts/security-unique-run
 ```
 
 The evidence directory must not already exist. `result.json` is written only after a successful scan and records the
@@ -102,13 +102,13 @@ is a blocked gate, not a clean result. The separate [tag run](https://github.com
 published index `sha256:3372f9706259223295eb451cb88d7e20c1a54026d1620cde8892331c45f8b94a` on 2026-12-15
 after a fresh scan of that index found zero vulnerabilities across 15 packages.
 
-## 1.18.0 release checks
+## 1.18.1 release checks
 
-The [tag workflow](https://github.com/CascadeProject/cascade/actions/workflows/container.yml?query=branch%3Av1.18.0)
-tests a rolling transition from the pinned 1.17.0 index before scanning. Publication also requires the push CI run for
+The [tag workflow](https://github.com/CascadeProject/cascade/actions/workflows/container.yml?query=branch%3Av1.18.1)
+tests a rolling transition from the pinned 1.18.0 index before scanning. Publication also requires the push CI run for
 the same ref and commit to succeed. A passing build on another ref cannot substitute for the tag. I compare the
 `imageId` and `runtimeDigest` in the verification and publication reports with the registry. See the
-[release notes](releases/1.18.0.md) for the readback command.
+[release notes](releases/1.18.1.md) for the readback command.
 
 The [1.3.1 release](releases/1.3.1.md) passed this gate and an additional scan of its immutable Docker Hub reference on
 2026-09-04: zero findings, with no exceptions. Its 32 gate regression tests include scanner failures, every severity,

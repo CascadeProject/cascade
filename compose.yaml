@@ -6,7 +6,7 @@ services:
     build:
       context: .
       args:
-        VERSION: ${CASCADE_VERSION:-1.18.0}
+        VERSION: ${CASCADE_VERSION:-1.18.1}
         REVISION: ${CASCADE_REVISION:-local}
         CREATED: ${CASCADE_CREATED:-unknown}
     init: true

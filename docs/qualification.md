@@ -4,17 +4,17 @@ I use these runners to produce auditable evidence rather than treating a short u
 
 ## Portfolio failover and comparison evidence
 
-I compile the test tools once, then run the exact 1.18.0 candidate image through the short leader-failover demo:
+I compile the test tools once, then run the exact 1.18.1 candidate image through the short leader-failover demo:
 
 ```powershell
 ./sbt.bat Test/compile
-./scripts/run-failover-demo.ps1 -Image miladsade96/cascade:1.18.0 -Records 100000 -Java <Java-21-executable>
+./scripts/run-failover-demo.ps1 -Image miladsade96/cascade:1.18.1 -Records 100000 -Java <Java-21-executable>
 ```
 
 For the controlled RF=1 comparison, I run the same Kafka Java workload against Cascade and the official Kafka image:
 
 ```powershell
-./scripts/compare-kafka.ps1 -CascadeImage miladsade96/cascade:1.18.0 -KafkaImage apache/kafka:4.3.1 -Records 250000 -Java <Java-21-executable>
+./scripts/compare-kafka.ps1 -CascadeImage miladsade96/cascade:1.18.1 -KafkaImage apache/kafka:4.3.1 -Records 250000 -Java <Java-21-executable>
 ```
 
 The [failover guide](failover-demo.md) defines the failure timestamp and exactness gate.
@@ -65,7 +65,7 @@ current result; the required 72-hour and three-independent-host campaigns remain
 On 2026-12-10 the 1.17.0 release tree passed **701/701** tests in **195 seconds**, **45/45** release-gate tests, all 40
 API contracts, and all 16 reviewed client-version contracts. Dockerfile validation and actionlint also passed.
 The [1.17.0 release notes](releases/1.17.0.md) distinguish this local run from the later tagged publication.
-For [1.18.0](releases/1.18.0.md) I check the new tag's CI and image runs, including the actual 1.17.0-to-1.18.0
+For [1.18.1](releases/1.18.1.md) I check the new tag's CI and image runs, including the actual 1.18.0-to-1.18.1
 rolling campaign. I do not carry over a scan or a restore measurement from an older image.
 
 ## Coordinated snapshots
@@ -86,15 +86,15 @@ focused 2026-10-21 run passed 45/45 tests; the whole-software gate remains manda
 
 ## Adjacent release images and Java client versions
 
-I qualify the real 1.17.0-to-1.18.0 image boundary only after both immutable images exist locally:
+I qualify the real 1.18.0-to-1.18.1 image boundary only after both immutable images exist locally:
 
 ```powershell
 .\scripts\qualify-adjacent-images.ps1 `
-  -BaselineImage miladsade96/cascade:1.17.0 `
-  -BaselineVersion 1.17.0 `
-  -CandidateImage miladsade96/cascade:1.18.0 `
-  -CandidateVersion 1.18.0 `
-  -Report artifacts/adjacent-images-1.17.0-to-1.18.0.json
+  -BaselineImage miladsade96/cascade:1.18.0 `
+  -BaselineVersion 1.18.0 `
+  -CandidateImage miladsade96/cascade:1.18.1 `
+  -CandidateVersion 1.18.1 `
+  -Report artifacts/adjacent-images-1.18.0-to-1.18.1.json
 ```
 
 The pass condition includes immutable identity and release-label checks, pre-upgrade rollback, idempotent traffic
@@ -118,9 +118,9 @@ I then run five independently resolved Apache Kafka Java client releases against
 
 ```powershell
 .\scripts\qualify-java-client-versions.ps1 `
-  -BrokerImage miladsade96/cascade:1.18.0 `
-  -ExpectedVersion 1.18.0 `
-  -Report artifacts/java-client-versions-1.18.0.json
+  -BrokerImage miladsade96/cascade:1.18.1 `
+  -ExpectedVersion 1.18.1 `
+  -Report artifacts/java-client-versions-1.18.1.json
 ```
 
 The reviewed matrix is 3.9.1, 4.0.0, 4.1.1, 4.2.0, and 4.3.1. Every client must independently create a topic, produce 25
@@ -138,10 +138,10 @@ I qualify the exact image after deleting every local recovery source:
 ```powershell
 .\scripts\qualify-off-cluster-restore.ps1 `
   -PullFixture `
-  -BrokerImage miladsade96/cascade:1.18.0 `
-  -ExpectedVersion 1.18.0 `
+  -BrokerImage miladsade96/cascade:1.18.1 `
+  -ExpectedVersion 1.18.1 `
   -Records 250 `
-  -Report artifacts/off-cluster-restore-1.18.0.json
+  -Report artifacts/off-cluster-restore-1.18.1.json
 ```
 
 The 2026-10-27 run recovered 250/250 exact records, last offset 249, and committed offset 250 from a pinned
@@ -162,15 +162,15 @@ I use three Docker contexts that resolve to three distinct Linux engine IDs and 
 .\scripts\qualify-multi-host-failure-domain.ps1 `
   -Contexts cascade-host-a,cascade-host-b,cascade-host-c `
   -Hosts 10.20.0.11,10.20.0.12,10.20.0.13 `
-  -BaselineImage miladsade96/cascade:1.17.0 `
-  -CandidateImage miladsade96/cascade:1.18.0 `
-  -Report artifacts/multi-host-1.17.0-to-1.18.0.json
+  -BaselineImage miladsade96/cascade:1.18.0 `
+  -CandidateImage miladsade96/cascade:1.18.1 `
+  -Report artifacts/multi-host-1.18.0-to-1.18.1.json
 ```
 
 The runner creates one durable volume per engine, writes an exact RF=3 ledger, disconnects one broker's bridge network
 and continues at ISR=2, heals it to ISR=3, discovers the active controller through Kafka `DescribeQuorum`, stops that
 controller and a second broker concurrently, and proves the minority cannot acknowledge a write. It restores quorum,
-rolls 1.17.0 to 1.18.0 one host at a time under traffic, restarts all three candidate brokers, and verifies every
+rolls 1.18.0 to 1.18.1 one host at a time under traffic, restarts all three candidate brokers, and verifies every
 record, offset, committed group position, and broker log.
 
 This machine exposes `default` and `desktop-linux`, but both resolve to Engine ID
@@ -231,7 +231,7 @@ payload before and after restart and writes an atomic JSON report.
 $env:JAVA_HOME='C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot'
 $env:PATH="$env:JAVA_HOME\bin;$env:PATH"
 .\scripts\run-authenticated-soak.ps1 `
-  -EvidenceDirectory "D:\cascade-evidence\soak-1.18.0-$(Get-Date -Format yyyyMMdd-HHmmss)" `
+  -EvidenceDirectory "D:\cascade-evidence\soak-1.18.1-$(Get-Date -Format yyyyMMdd-HHmmss)" `
   -DurationHours 72 `
   -Tenants 8 `
   -RecordsPerCycle 100 `

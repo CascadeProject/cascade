@@ -198,8 +198,9 @@ compatible."
 
 The [pre-release recovery merge](https://github.com/CascadeProject/cascade/actions/runs/50307628625) passed
 **760/760** Scala tests and **60/60** Node tests with **86.74%** statement and **72.50%** branch coverage, above
-the 84%/69% floors. Its [48 MiB recovery probe](authenticated-soak.md) exercises one synthetic journal. For the
-release itself, I check the [1.18.0 tag runs](releases/1.18.0.md), including the adjacent-image upgrade.
+the 84%/69% floors. Its [48 MiB recovery probe](authenticated-soak.md) exercises one synthetic journal. For
+1.18.1, the [leader failover fix](https://github.com/CascadeProject/cascade/actions/runs/50637471757) passed
+763/763 Scala and 69/69 Node tests before the version bump. I track the [tag checks](releases/1.18.1.md) separately.
 
 The exact published 1.16.0 image passes the five Java releases and recovered 250/250 records plus committed offset 250
 from external object storage with zero observed record loss. The real 1.15.0-to-1.16.0 campaign preserved

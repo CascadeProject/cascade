@@ -133,7 +133,7 @@ $env:JAVA_HOME = 'C:\Program Files\Eclipse Adoptium\jdk-21.0.11.10-hotspot'
 $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
 
 .\scripts\run-authenticated-soak.ps1 `
-  -EvidenceDirectory "D:\cascade-evidence\soak-1.18.0-$(Get-Date -Format yyyyMMdd-HHmmss)" `
+  -EvidenceDirectory "D:\cascade-evidence\soak-1.18.1-$(Get-Date -Format yyyyMMdd-HHmmss)" `
   -DurationHours 72 `
   -Tenants 8 `
   -RecordsPerCycle 100 `

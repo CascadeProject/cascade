@@ -12,12 +12,12 @@ produce, consume, administer topics, coordinate groups, and recover offsets with
 I built the broker itself with Scala 3 and the JDK. Apache Kafka's Java client is a test-only dependency that verifies
 compatibility from outside the implementation.
 
-The current release is `1.18.0`. It reduces coordinator recovery memory, recovers missed transaction decisions
-and adds resource limits to the authenticated soak runner. See the [release notes](docs/releases/1.18.0.md)
+The current release is `1.18.1`. It fixes Kafka client retries during leader changes. A broker that loses its quorum
+lease stops advertising stale leaders. See the [release notes](docs/releases/1.18.1.md)
 and [container guide](docs/containers.md) for upgrade checks and the Linux/amd64 image.
 
 ```bash
-docker pull miladsade96/cascade:1.18.0
+docker pull miladsade96/cascade:1.18.1
 ```
 
 ## What this project demonstrates
@@ -35,7 +35,7 @@ docker pull miladsade96/cascade:1.18.0
 
 I test journal replay in a separate JVM with a **48 MiB heap**. In the [local recovery run](docs/authenticated-soak.md)
 all 3,528 acknowledged records matched before and after restart. The heap limit applies to the replay probe, not the
-whole broker. [Release CI](https://github.com/CascadeProject/cascade/actions/workflows/ci.yml?query=branch%3Av1.18.0)
+whole broker. [Release CI](https://github.com/CascadeProject/cascade/actions/workflows/ci.yml?query=branch%3Av1.18.1)
 checks unit, integration and end-to-end tests, the external client matrix, rolling upgrades, coordinator failover,
 performance and coverage (84% statement and 69% branch minimums).
 
@@ -112,7 +112,7 @@ value.
 
 ```powershell
 ./sbt.bat Test/compile
-./scripts/run-failover-demo.ps1 -Image miladsade96/cascade:1.18.0 -Records 100000 `
+./scripts/run-failover-demo.ps1 -Image miladsade96/cascade:1.18.1 -Records 100000 `
   -Java 'C:\Program Files\Eclipse Adoptium\jdk-21\bin\java.exe'
 ```
 
@@ -277,7 +277,7 @@ flushing, and methodology.
 For a same-client, same-container-limit, same-payload comparison against the official Apache Kafka image:
 
 ```powershell
-./scripts/compare-kafka.ps1 -CascadeImage miladsade96/cascade:1.18.0 `
+./scripts/compare-kafka.ps1 -CascadeImage miladsade96/cascade:1.18.1 `
   -KafkaImage apache/kafka:4.3.1 -Records 250000
 ```
 

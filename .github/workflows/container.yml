@@ -10,13 +10,13 @@ on:
   workflow_dispatch:
     inputs:
       baseline_image:
-        description: Optional adjacent release image, for example miladsade96/cascade:1.17.0
+        description: Optional adjacent release image, for example miladsade96/cascade:1.18.0
         required: false
         type: string
       baseline_version:
         description: Version label expected on the adjacent baseline image
         required: false
-        default: "1.17.0"
+        default: "1.18.0"
         type: string
 
 permissions:
@@ -27,8 +27,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
-      BASELINE_IMAGE: ${{ inputs.baseline_image || 'miladsade96/cascade@sha256:3372f9706259223295eb451cb88d7e20c1a54026d1620cde8892331c45f8b94a' }}
-      BASELINE_VERSION: ${{ inputs.baseline_version || '1.17.0' }}
+      BASELINE_IMAGE: ${{ inputs.baseline_image || 'miladsade96/cascade@sha256:7304c6b95612492f07d2066b34bc96edead0c204b047cd52a076a2e9a45483f7' }}
+      BASELINE_VERSION: ${{ inputs.baseline_version || '1.18.0' }}
     outputs:
       version: ${{ steps.release.outputs.version }}
       digest: ${{ steps.scan.outputs.digest }}

@@ -1,8 +1,8 @@
 [CmdletBinding()]
 param(
-    [string]$BaselineImage = 'miladsade96/cascade:1.17.0',
+    [string]$BaselineImage = 'miladsade96/cascade:1.18.0',
     [string]$CandidateImage,
-    [string]$BaselineVersion = '1.17.0',
+    [string]$BaselineVersion = '1.18.0',
     [string]$CandidateVersion,
     [string]$Report,
     [ValidateRange(1, 10000)][int]$RecordsPerPhase = 25,

@@ -81,7 +81,7 @@ new floor is active, I roll forward. I never bypass the format check or edit eit
 journals. If I must return to an older binary after activation, I restore a verified pre-activation cluster backup into
 an isolated environment and follow the disaster-recovery runbook.
 
-The current source release is `1.18.0`. Its [release notes](releases/1.18.0.md) link the source and image checks.
+The current source release is `1.18.1`. Its [release notes](releases/1.18.1.md) link the source and image checks.
 Reclaimable quotas remain on the conservative level-1 path
 until every voter advertises and commits `distributed-quotas` level 2. Coordinated snapshots remain unavailable until
 every voter advertises and commits `cluster-snapshot` level 1. `-Baseline format10` pins the 1.2.0 source at
@@ -124,11 +124,11 @@ each adjacent release pair separately with the actual immutable image IDs:
 
 ```powershell
 .\scripts\qualify-adjacent-images.ps1 `
-  -BaselineImage miladsade96/cascade:1.17.0 `
-  -BaselineVersion 1.17.0 `
-  -CandidateImage miladsade96/cascade:1.18.0 `
-  -CandidateVersion 1.18.0 `
-  -Report artifacts/adjacent-images-1.17.0-to-1.18.0.json
+  -BaselineImage miladsade96/cascade:1.18.0 `
+  -BaselineVersion 1.18.0 `
+  -CandidateImage miladsade96/cascade:1.18.1 `
+  -CandidateVersion 1.18.1 `
+  -Report artifacts/adjacent-images-1.18.0-to-1.18.1.json
 ```
 
 The gate creates an isolated Docker network and one persistent volume per voter, pins both tags to inspected SHA-256
@@ -156,8 +156,8 @@ rollback/downgrade outcomes, exact recovery, and final record count. Unique reso
 another. Cleanup targets only those validated names; `-KeepResources` preserves them for diagnosis. A failed or missing
 report is never converted into a pass.
 
-This adjacent pair does not introduce a new storage-format floor, so a 1.17.0 broker is expected to rejoin after the
-cluster has run 1.18.0. For a future release that activates an incompatible feature, I will change the pair's declared
+This adjacent pair does not introduce a new storage-format floor, so a 1.18.0 broker is expected to rejoin after the
+cluster has run 1.18.1. For a future release that activates an incompatible feature, I will change the pair's declared
 downgrade expectation and require the baseline to fail closed instead. I never infer downgrade safety from semantic
 version numbers alone.
 
