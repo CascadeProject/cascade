@@ -266,5 +266,17 @@ Docker Hub login. It loads the already-tested image archive, scans again,
 and checks the remote digest; it never rebuilds, adds ARM64, or moves `latest`. Docker's containerd image store is
 required to preserve attestations through local loading/export.
 
+## GitHub Releases
+
+Before tagging a stable version, I write `docs/releases/X.Y.Z.md` with the heading `# Cascade X.Y.Z` and check
+it with `node scripts/publish-github-release.mjs --check`. I use `./` or `../` for relative links so the published
+notes link to files at that tag. The workflow adds the immutable Docker pull command from the registry readback.
+
+Only a push of the matching `vX.Y.Z` tag can create a GitHub Release. The separate `github-release` job gets
+write access only after verification and Docker Hub publication succeed, including both zero-finding scans.
+It checks the remote tag against the tested commit and never promotes an older version over a newer Latest.
+If only this job fails, I rerun the failed job, not the Docker push. A retry leaves an existing public release
+untouched; a draft or prerelease on the same tag needs manual review. Manual image builds do not create releases.
+
 I treat image tags as release pointers, not backups. I deploy immutable image digests, retain the matching source tag
 and provenance, scan the resulting SBOM, and practice restoring the broker data volume independently of the image.
