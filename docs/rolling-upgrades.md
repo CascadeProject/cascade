@@ -144,6 +144,13 @@ offset. After all nodes run the candidate, it proves the expected compatible dow
 node, restarts all three candidate containers from their original volumes, and verifies every value and the exact
 committed consumer offset.
 
+I also test the case where the old leader stays reachable by clients but loses contact with the quorum. A fenced
+broker returns the peer list without advertising a controller or partition leader, then closes that metadata
+connection after the reply. This lets a client with only one connected broker discover the majority. Produce,
+Fetch, ListOffsets and DescribeProducers return a retriable routing error on that broker. Internal replication
+requests keep their separate fencing rules. I configure multiple reachable bootstrap addresses and keep
+idempotence enabled; an outage longer than the producer delivery timeout can still fail a send.
+
 The atomic JSON report binds versions, Git revisions, image IDs, elapsed time, phase list, retry count, leader node,
 rollback/downgrade outcomes, exact recovery, and final record count. Unique resource names prevent one run from deleting
 another. Cleanup targets only those validated names; `-KeepResources` preserves them for diagnosis. A failed or missing

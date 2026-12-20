@@ -12,6 +12,12 @@ partition sequence. Duplicate retries inside the retained sequence window return
 appending a second batch. Producer and sequence state recover from the delivery journal and replicated coordinator
 image.
 
+On a clustered broker I check the controller lease and partition ownership before consulting the duplicate
+window or reserving a transactional append. I check again under the partition lock before replication. A fenced
+broker or a former leader returns `NOT_LEADER_OR_FOLLOWER` with offset `-1` instead of acknowledging a stale
+duplicate or treating a routing failure as a sequence error. The Kafka client can refresh metadata and retry
+with the same producer ID, epoch and sequence. A valid leader still rejects sequence gaps.
+
 `InitProducerId` v3-v5 accepts Kafka's expected producer ID and epoch. A retry of a successful initialization returns
 the already advanced epoch instead of advancing it again. A stale or unrelated identity is fenced. I advertise v0-v5; v6
 is not advertised because Kafka marks its two-phase-commit extension unstable.

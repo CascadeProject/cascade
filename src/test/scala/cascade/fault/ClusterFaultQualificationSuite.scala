@@ -1,6 +1,7 @@
 package cascade.fault
 
 import cascade.cluster.{InternalApi, MetadataCodec, PeerClient}
+import cascade.coordinator.CoordinatorProbe
 import cascade.protocol.{ApiKey, ByteCursor, ByteWriter, Errors}
 import munit.FunSuite
 import org.apache.kafka.clients.admin.{Admin, AdminClientConfig, NewTopic, RaftVoterEndpoint}
@@ -18,6 +19,55 @@ import java.util.concurrent.TimeUnit
 import scala.jdk.CollectionConverters.*
 
 final class ClusterFaultQualificationSuite extends FunSuite:
+  test("one idempotent Kafka producer refreshes a fenced leader without a duplicate or sequence gap") {
+    val cluster = FaultCluster(3)
+    val topic = "coordinator-qualification"
+    val partition = TopicPartition(topic, 0)
+    try
+      cluster.startAll()
+      CoordinatorProbe.activate(cluster.bootstrapServers)
+      val controller = CoordinatorProbe.controller(cluster.nodes)
+      val leader = metadataSnapshot(controller).byName(topic).partitions.head.leaderId
+      val majority = cluster.runningNodeIds - leader
+      val config = producerProperties(cluster.bootstrapServers)
+      config.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, "true")
+      val producer = KafkaProducer[Array[Byte], Array[Byte]](config)
+      try
+        def send(value: String): Long =
+          producer.send(ProducerRecord(topic, 0, null, value.getBytes(StandardCharsets.UTF_8)))
+            .get(20, TimeUnit.SECONDS).offset()
+        def retries: Double = producer.metrics().asScala.iterator.collect {
+          case (key, metric) if key.name() == "record-retry-total" =>
+            metric.metricValue().asInstanceOf[Number].doubleValue()
+        }.sum
+
+        assertEquals(send("before"), 0L)
+        val before = retries
+        // Keep the original client socket open so the old leader must answer the cached route.
+        cluster.faults.partition(Set(leader), majority)
+        val deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos
+        while !cluster.broker(leader).metricsSnapshot.brokerFenced && System.nanoTime() < deadline do Thread.sleep(25L)
+        assert(cluster.broker(leader).metricsSnapshot.brokerFenced)
+        assertEquals(send("during"), 1L)
+        assert(retries > before, "the producer did not retry the stale route")
+        val next = CoordinatorProbe.controller(cluster.nodes, Set(leader))
+        assert(majority(metadataSnapshot(next).byName(topic).partitions.head.leaderId))
+        cluster.faults.heal()
+        awaitSnapshotInSyncReplicas(next, topic, 0, cluster.runningNodeIds)
+        assertEquals(send("after"), 2L)
+      finally producer.close(Duration.ofSeconds(5))
+
+      val consumer = KafkaConsumer[Array[Byte], Array[Byte]](consumerProperties(cluster.bootstrapServers))
+      try
+        val partitions = java.util.List.of(partition)
+        consumer.assign(partitions)
+        consumer.seekToBeginning(partitions)
+        assertEquals(pollValues(consumer, 3), Vector("before", "during", "after"))
+        assertEquals(consumer.endOffsets(partitions).get(partition).longValue(), 3L)
+      finally consumer.close()
+    finally cluster.close()
+  }
+
   test("a majority survives an active-controller network partition and heals without data loss") {
     val cluster = FaultCluster(3)
     try
