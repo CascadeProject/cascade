@@ -1,26 +1,37 @@
-# Cascade
+# ![Cascade](docs/assets/cascade-banner.png)
 
-<p align="center">
-  <img src="docs/assets/cascade-logo.png" alt="Cascade logo: high-speed cascading data streams" width="960">
-</p>
+**Cascade is an open-source event streaming broker written in Scala 3.** It speaks the Kafka wire protocol, so you
+can use existing Java, JavaScript, Python, Go and .NET clients without a Cascade SDK.
 
-> **A Kafka-wire-compatible distributed streaming log I built from scratch in Scala 3.**
+[Quick start](#quick-start) &nbsp; / &nbsp; [Documentation](https://cascadeproject.github.io/cascade/) &nbsp; / &nbsp; [Kafka compatibility](#kafka-compatibility) &nbsp; / &nbsp; [Docker Hub](https://hub.docker.com/r/miladsade96/cascade) &nbsp; / &nbsp; [Latest release](https://github.com/CascadeProject/cascade/releases/latest)
 
-Cascade accepts real Kafka protocol frames over TCP. Existing Java, JavaScript, Python, Go, and .NET clients can
-produce, consume, administer topics, coordinate groups, and recover offsets without a Cascade-specific SDK.
+## Quick start
 
-I built the broker itself with Scala 3 and the JDK. Apache Kafka's Java client is a test-only dependency that verifies
-compatibility from outside the implementation.
-
-The current release is `1.18.1`. It fixes Kafka client retries during leader changes. A broker that loses its quorum
-lease stops advertising stale leaders. See the [release notes](docs/releases/1.18.1.md)
-and [container guide](docs/containers.md) for upgrade checks and the Linux/amd64 image.
+Run a local broker with the published Linux/amd64 image:
 
 ```bash
 docker pull miladsade96/cascade:1.18.1
+docker run --rm -p 127.0.0.1:9092:9092 miladsade96/cascade:1.18.1
 ```
 
+In another terminal, point your Kafka client at `localhost:9092`. For example, use these producer settings:
+
+```properties
+bootstrap.servers=localhost:9092
+acks=all
+enable.idempotence=true
+```
+
+This example uses temporary storage. For persistent data, see the [container guide](docs/containers.md)
+or [run the Compose examples](#run-from-source).
+
+The current release is `1.18.1`. It fixes Kafka client retries during leader changes. A broker that loses its quorum
+lease stops advertising stale leaders. See the [release notes](docs/releases/1.18.1.md) for upgrade checks.
+
 ## What this project demonstrates
+
+I built the broker with Scala 3 and the JDK. Apache Kafka's Java client is a test-only dependency. I use it to
+verify that clients can produce, consume, administer topics, coordinate groups and recover offsets over TCP.
 
 | Capability            | Implemented evidence                                                                                    |
 |-----------------------|---------------------------------------------------------------------------------------------------------|
@@ -76,20 +87,12 @@ flowchart TB
 The [architecture guide](docs/architecture.md) contains a three-node replication/failover diagram, component boundaries,
 and the request and acknowledgement paths.
 
-## Quick start
+## Run from source
 
-Requirements: Docker with Compose, or JDK 21 plus sbt.
+From the repository root, build and run a single broker on `localhost:9092` with Docker Compose:
 
 ```bash
 docker compose up --build
-```
-
-The broker listens on `localhost:9092`. Any compatible Kafka client can connect:
-
-```properties
-bootstrap.servers=localhost:9092
-acks=all
-enable.idempotence=true
 ```
 
 For a local three-broker RF=3 cluster:
@@ -377,9 +380,14 @@ roadmap. I prefer a precise limitation over a misleading “Kafka replacement”
 
 ## Build and contribute
 
+To build and test without Docker, use JDK 21 and sbt:
+
 ```bash
 ./sbt test
 ./sbt stage
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Cascade is licensed under [Apache License 2.0](LICENSE).
+
+The [Cascade Project brand guide](https://github.com/CascadeProject/.github#visual-identity) includes the logo,
+colors and editable artwork. The [repository preview](docs/assets/cascade-social.png) is available for sharing.
