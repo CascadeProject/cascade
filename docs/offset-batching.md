@@ -1,9 +1,9 @@
 # Bounded coordinator commit batching
 
 I batch ordinary Kafka `OffsetCommit` requests on each clustered broker to amortize full-state serialization and quorum
-publication. This is a capacity increment, not independent shard consensus: the metadata quorum and combined
-group/delivery service lock still serialize publication. Single-node local-journal commits and transactional offset
-checkpoints keep their existing paths.
+publication. The batching queue is separate from the commit protocol: a batch goes through the metadata quorum
+on formats 9–11 and the independent shard quorum after format 12 activation. Single-node local-journal commits
+and transactional offset checkpoints do not use this queue.
 
 ## Publication and failure contract
 
@@ -33,8 +33,9 @@ checkpoints keep their existing paths.
 
 The request identity and error contract follows the supported versions in
 the [Apache Kafka protocol](https://kafka.apache.org/40/design/protocol/). Batching introduces no wire version, metadata
-format, feature level, or dependency change. The supported OffsetCommit range remains v5-v7; this milestone does not add
-newer consumer-protocol offset validation or administrative group APIs.
+format, feature level, or dependency change. The original batching work covered `OffsetCommit` v5-v7. Cascade now
+supports [v5-v10](../README.md#kafka-compatibility), including flexible requests starting at v8. See
+[group administration](group-administration.md) for the later consumer protocol and offset APIs.
 
 ## Bounds and tuning
 
@@ -90,16 +91,16 @@ admission, read-view, and coalescing evidence without asserting hardware-indepen
 
 The [acknowledged read-isolation design](coordinator-read-isolation.md) removes the publication monitor from
 committed-offset reads, but it does not change service write serialization. The
-later [format-12 coordinator architecture](coordinator-architecture.md) adds per-shard quorum publication. Distributed
-decision resolution, shard-journal compaction, finer-grained mutation locks, less whole-state CPU work, large
-membership/transaction churn, and dedicated-host RF=3 qualification remain release gates.
+later [format-12 coordinator architecture](coordinator-architecture.md) adds per-shard quorum publication,
+certified decision recovery and shard-journal compaction. Group and delivery mutations now use separate monitors.
+The offset benchmark does not establish capacity under membership or transaction churn on dedicated RF=3 hosts.
 
 The subsequent [snapshot preparation work](coordinator-snapshots.md) reduces encoding and repeated installation costs
 without changing this queue's admission, cancellation, or atomic rollback contract. It adds four node-only preparation
 counters and ownership-aware group expiry; batching itself does not renew consumer sessions. I compare the preparation
 counters with checkpoint failures and end-to-end latency rather than treating cache reuse as an SLO.
 
-For whole-software compatibility on Windows, I run `scripts/qualify-staged-clients.ps1 -Java <Java-21-executable>` after
+For staged client compatibility on Windows with JDK 21 on `PATH`, I run `./scripts/qualify-staged-clients.ps1` after
 `Test/compile stage` and `npm ci` in `compatibility/node`. It uses Docker, host Node, a dependency-complete staged
 runtime, port 19092, and five exact client checks plus Java restart recovery. It creates no Cascade image and publishes
 nothing. Its uniquely named broker container is removed afterward; synthetic data remains under

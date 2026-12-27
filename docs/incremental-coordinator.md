@@ -7,8 +7,8 @@ persistent clients and actual object I/O; it does not claim independent consensu
 
 This document describes the format-10 incremental metadata path. The
 later [format-12 coordinator architecture](coordinator-architecture.md) removes steady-state coordinator writes from the
-metadata quorum and stores prepare/decision/finalize records in per-shard journals. In-memory service mutation remains
-shared and is still a capacity boundary.
+metadata quorum and stores prepare/decision/finalize records in per-shard journals. Group and delivery mutations
+now serialize independently within each service.
 
 ## Safety and acceptance contract
 

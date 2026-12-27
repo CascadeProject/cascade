@@ -2,8 +2,8 @@
 
 This document describes the format-11 storage milestone: changed coordinator shard payloads live separately from the
 ordered metadata commit journal as immutable, independently checksummed objects with small atomic commit references. The
-later [format-12 architecture](coordinator-architecture.md) adds forced per-shard quorum journals. Broker-local service
-locking remains separate work.
+later [format-12 architecture](coordinator-architecture.md) adds forced per-shard quorum journals. Group and delivery
+mutations have separate local monitors, but mutations within each service still serialize.
 
 The feature is included in `1.3.0`, following qualification during 1.3.0-SNAPSHOT development. It is not part of the
 older 1.2.0 image. I keep image status and upgrade limitations in the [release notes](releases/1.3.0.md).
@@ -34,8 +34,8 @@ failover and restart. The existing churn benchmark remains a regression workload
 the [measured qualification](performance/2026-09-02-shard-storage.md), including failed attempts and remaining limits.
 
 This format-11 work does not qualify multi-day soak, physical power/device loss, or dedicated-host production capacity.
-Format 12 adds per-shard quorum journals but still needs distributed decision resolution, journal compaction, and the
-same external qualification. The force/rename contract must still be qualified on the target filesystem and devices.
+Format 12 supports distributed decision resolution and journal compaction. The force/rename contract still needs
+qualification on the target filesystem and devices.
 
 ## Layout and recovery
 

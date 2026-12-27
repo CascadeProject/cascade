@@ -14,8 +14,8 @@ goal honest and measurable.
   append, metadata indexing, and recovery.
 - Size-based segments, restart discovery, partial-tail recovery, and synchronous or batched periodic flushing.
 - Classic consumer-group join, sync, heartbeat, leave, rebalance, and session expiry.
-- Kafka-compatible `ListGroups` v0-v4, `DescribeGroups` v0-v4, and `DeleteGroups` v0-v1 over an immutable acknowledged
-  group view, with state filters, owner routing, per-group ACLs, active-group protection, and atomic offset cleanup.
+- [Group administration](group-administration.md) over an immutable acknowledged view, with state and type filters,
+  owner routing, per-group ACLs, active-group protection and atomic offset cleanup.
 - A CRC32C-protected committed-offset journal that is forced to disk and recovered after restart.
 - Idempotent producer IDs, epoch fencing, bounded duplicate detection, sequence validation and recovery, Kafka
   transaction protocols V1/V2, timeouts, transactional offsets, and `read_committed` isolation in single-node and
@@ -129,8 +129,9 @@ goal honest and measurable.
 - Kafka `ConsumerGroupHeartbeat` v0-v1 with range/uniform cooperative assignment, explicit and regex subscriptions,
   member epochs, static membership, expiry, persisted current/target assignments, deterministic topic IDs, and Metadata
   v9-v12 interoperability with Kafka 4.3.1.
-- Kafka `ConsumerGroupDescribe` v0-v1, `OffsetCommit` v5-v10, `OffsetFetch` v4-v10, `OffsetDelete` v0, `ListGroups`
-  v0-v5, and `DeleteGroups` v0-v2 with acknowledged read isolation and real Kafka Admin/Consumer coverage.
+- Kafka `ConsumerGroupDescribe` v0-v1, `DescribeGroups` v0-v4, `OffsetCommit` v5-v10, `OffsetFetch` v4-v10,
+  `OffsetDelete` v0, `ListGroups` v0-v5 and `DeleteGroups` v0-v2 with acknowledged read isolation and real Kafka
+  Admin/Consumer coverage. See the [API matrix](../README.md#kafka-compatibility) for the full version contract.
 - A fail-closed authenticated RF=3 soak runner with per-tenant identities and ACLs, distributed quotas,
   committed/aborted transactions, exact payload/offset ledgers, scheduled rebalances, controller churn, live TLS
   rotation, full-restart validation, atomic JSON evidence, and a clean-revision wrapper; plus a two-phase physical

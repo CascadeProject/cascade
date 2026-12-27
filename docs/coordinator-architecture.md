@@ -4,6 +4,10 @@ I moved coordinator writes off the metadata-controller log. Once every voter sup
 activates `independent-coordinator` and commits group, offset, producer, and transaction changes through the coordinator
 shard quorum.
 
+The [original scaling design](coordinator-scaling.md) describes the earlier controller path. The
+[first format-12 campaign](performance/2026-09-11-independent-coordinator.md) records the transition to
+independent journals before the [decision recovery and compaction tests](performance/2026-09-12-coordinator-completion.md).
+
 ## Layout
 
 From format 11 onward I route by typed shard ID. Group and transaction IDs with the same text belong to separate shards,

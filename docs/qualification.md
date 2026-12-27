@@ -4,17 +4,18 @@ I use these runners to produce auditable evidence rather than treating a short u
 
 ## Portfolio failover and comparison evidence
 
-I compile the test tools once, then run the exact 1.18.1 candidate image through the short leader-failover demo:
+From the repository root with JDK 21 on `PATH`, I compile the test tools once and run the short leader-failover demo:
 
 ```powershell
+docker pull miladsade96/cascade:1.18.1
 ./sbt.bat Test/compile
-./scripts/run-failover-demo.ps1 -Image miladsade96/cascade:1.18.1 -Records 100000 -Java <Java-21-executable>
+./scripts/run-failover-demo.ps1 -Image miladsade96/cascade:1.18.1 -Records 100000
 ```
 
 For the controlled RF=1 comparison, I run the same Kafka Java workload against Cascade and the official Kafka image:
 
 ```powershell
-./scripts/compare-kafka.ps1 -CascadeImage miladsade96/cascade:1.18.1 -KafkaImage apache/kafka:4.3.1 -Records 250000 -Java <Java-21-executable>
+./scripts/compare-kafka.ps1 -CascadeImage miladsade96/cascade:1.18.1 -KafkaImage apache/kafka:4.3.1 -Records 250000
 ```
 
 The [failover guide](failover-demo.md) defines the failure timestamp and exactness gate.

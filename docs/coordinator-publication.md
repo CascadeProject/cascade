@@ -71,7 +71,7 @@ in [acknowledged coordinator read isolation](coordinator-read-isolation.md).
 
 For formats 9–11 this removes redundant quorum rounds when compatible proposals arrive together, and acknowledged read
 views keep covered reads off the publication monitor. Format 12 bypasses this queue and the metadata quorum for
-steady-state coordinator mutations. Every broker still holds a complete coordinator image, group/delivery mutation
-remains locally shared, and workloads touching the allocator or the same hash bucket conflict by design. Distributed
-decided-transaction resolution, shard-journal compaction, finer-grained mutation locking, controlled dedicated-host RF=3
-capacity, membership rebalance churn, and high-cardinality transaction churn remain release gates.
+steady-state coordinator mutations. The [shard quorum](coordinator-architecture.md) resolves certified decisions
+across voters and compacts terminal journals. Every broker still holds a complete coordinator image. Group and
+delivery writes serialize separately, and workloads touching the allocator or the same hash bucket can conflict.
+Dedicated-host RF=3 capacity, membership rebalance churn and high-cardinality transaction churn remain release gates.

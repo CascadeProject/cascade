@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-09-19
+- Update: [ADR 0009](0009-kafka-transaction-v2.md) supersedes only the V2 version cap below.
 
 ## Context
 

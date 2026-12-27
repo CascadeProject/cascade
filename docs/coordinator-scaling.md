@@ -1,5 +1,8 @@
 # Coordinator scaling
 
+This guide covers the [format-9 scaling milestone](performance/2026-09-02-coordinator-scale.md). For current
+write routing and recovery, see the [format-12 coordinator](coordinator-architecture.md).
+
 I distribute coordinator requests using rendezvous ownership. This milestone separates conflict detection for unrelated
 state: a request submits only changed virtual shards, and the controller validates every touched shard before publishing
 one atomic quorum image.
@@ -32,8 +35,8 @@ development-machine result as production capacity.
 This section describes the format-9 scaling step. The
 later [independent coordinator architecture](coordinator-architecture.md) moves steady-state coordinator writes off the
 metadata controller and gives touched shards forced quorum journals. Each broker still retains the complete coordinator
-image, and local group/delivery mutation still shares its atomicity lock. I do not claim linear horizontal throughput
-scaling or dedicated-host production capacity.
+image. Local mutations serialize within each service, but group and delivery writes no longer share one lock.
+I do not claim linear horizontal throughput scaling or dedicated-host production capacity.
 
 ## Implemented layout and rollout
 
@@ -90,7 +93,7 @@ The [shard-object storage milestone](shard-storage.md) separates immutable shard
 journal. It also adds `--client-lifecycle persistent`: one warmed client per group survives verification, failover, and
 restart, with an explicit bounded connection budget. Default `churn` behavior remains available.
 The [qualification report](performance/2026-09-02-shard-storage.md) records both modes and profiling. Format 12 later
-replaces that quorum path, while shared service locks remain a capacity limit.
+replaces that quorum path, while per-service serialization remains a capacity limit.
 
 The batching increment adds [bounded offset commit batching](offset-batching.md). Commands share one checkpoint but
 retain per-request validation and bounded admission. I compare `--batch-max-requests 64 --batch-linger-ms 2` with

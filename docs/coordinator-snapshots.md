@@ -7,9 +7,10 @@ implementation.
 
 ## Publication contract
 
-I still capture group and delivery state under the same service lock. Transaction outcomes and committed consumer
-offsets remain one atomic proposal. After publication succeeds or fails, I install the latest authoritative quorum
-image; a rejected candidate never becomes the rollback baseline.
+The original implementation captured group and delivery state under one service lock. The
+[current coordinator](coordinator-architecture.md) uses separate monitors and a combined checkpoint for transaction
+outcomes and pending consumer offsets. They still commit atomically. A rejected candidate never becomes the
+rollback baseline.
 
 The delta-capable path now partitions immutable images directly. Each of the 64 group buckets, 64 transaction buckets,
 and producer allocator retains only its current input and encoded payload. Unchanged contents reuse immutable byte
@@ -87,11 +88,11 @@ threshold.
 
 ## Remaining limits
 
-This is still one metadata quorum, one combined service lock, and whole-state traversal during live group capture.
-Controller merge, replication validation, storage checkpoints, and some installation work still encode or traverse
-complete images. The caches and offset index also retain additional heap proportional to current state; fixed shard
-count does not impose a fixed byte footprint.
+The original measurements include metadata-quorum publication and the combined service lock. After format 12
+activation, steady-state coordinator writes use a separate shard quorum. Snapshot preparation can still traverse
+complete images, and the caches and offset index retain heap proportional to current state. A fixed shard count
+does not impose a fixed byte footprint.
 
-I still need independent publication/consensus, finer-grained locking, high-cardinality membership and transaction churn
-campaigns, dedicated-host RF=3 measurements, and the external release qualification gates
+I still need high-cardinality membership and transaction churn campaigns, dedicated-host RF=3 measurements and the
+external release qualification gates
 in [production readiness](production-readiness.md). Short automated session tests are not a multi-day membership soak.

@@ -1,10 +1,9 @@
 # Acknowledged coordinator read isolation
 
 I use immutable acknowledged views to keep coordinator reads available while a write is waiting for quorum publication.
-This removes the shared group/delivery publication monitor from `OffsetFetch`, `ListGroups`, `DescribeGroups`, and
-`read_committed` visibility decisions. Format 12 now provides
-the [independent shard quorum](coordinator-architecture.md), but it does not remove the broker-local write-side mutation
-lock.
+This keeps `OffsetFetch`, `ListGroups`, `DescribeGroups` and `read_committed` visibility decisions off the write
+path. With the [independent shard quorum](coordinator-architecture.md), group and delivery mutations serialize
+under separate broker-local monitors.
 
 ## Offset view
 

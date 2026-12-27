@@ -14,13 +14,13 @@ records, unexpected duplicates, first post-failure acknowledgement latency, and 
 
 ## Run it
 
-I compile the test tools once before recording so sbt startup is not part of the 60–90 second demo:
+From the repository root with Docker Compose and JDK 21 on `PATH`, I pull the image and compile the test tools
+before recording. This keeps download and sbt startup time out of the demo:
 
 ```powershell
-$env:JAVA_HOME='C:\Program Files\Eclipse Adoptium\jdk-21'
-$env:Path="$env:JAVA_HOME\bin;$env:Path"
+docker pull miladsade96/cascade:1.18.1
 ./sbt.bat Test/compile
-./scripts/run-failover-demo.ps1 -Image miladsade96/cascade:1.18.1 -Records 100000 -Java "$env:JAVA_HOME\bin\java.exe"
+./scripts/run-failover-demo.ps1 -Image miladsade96/cascade:1.18.1 -Records 100000
 ```
 
 The script requires the exact image locally, uses an isolated Compose project, waits for all three health checks, writes

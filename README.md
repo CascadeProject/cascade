@@ -26,7 +26,8 @@ This example uses temporary storage. For persistent data, see the [container gui
 or [run the Compose examples](#run-from-source).
 
 The current release is `1.18.1`. It fixes Kafka client retries during leader changes. A broker that loses its quorum
-lease stops advertising stale leaders. See the [release notes](docs/releases/1.18.1.md) for upgrade checks.
+lease stops advertising stale leaders. See the [upgrade checks](docs/releases/1.18.1.md) or
+[browse earlier releases](docs/releases/README.md).
 
 ## What this project demonstrates
 
@@ -111,12 +112,12 @@ container volume as a backup.
 
 The demo runs three brokers, creates an RF=3 topic, starts one idempotent `acks=all` producer, discovers the real
 leader, issues `docker kill` against that leader, continues with the same producer, and verifies every acknowledged
-value.
+value. Run this from the repository root with Docker Compose and JDK 21 on `PATH`:
 
 ```powershell
 ./sbt.bat Test/compile
-./scripts/run-failover-demo.ps1 -Image miladsade96/cascade:1.18.1 -Records 100000 `
-  -Java 'C:\Program Files\Eclipse Adoptium\jdk-21\bin\java.exe'
+docker pull miladsade96/cascade:1.18.1
+./scripts/run-failover-demo.ps1 -Image miladsade96/cascade:1.18.1 -Records 100000
 ```
 
 It archives JSON beneath `artifacts/` and prints only measured values:
@@ -341,7 +342,7 @@ and [backup/restore](docs/backup-restore.md).
 
 ## Design documents
 
-I record consequential design choices as ADRs rather than leaving them implicit:
+I record the trade-offs behind each decision in the [architecture decision records](docs/adr/README.md):
 
 1. [Kafka wire protocol](docs/adr/0001-kafka-wire-protocol.md)
 2. [Segmented log storage](docs/adr/0002-segmented-log-storage.md)
@@ -351,6 +352,7 @@ I record consequential design choices as ADRs rather than leaving them implicit:
 6. [Consumer-group coordination](docs/adr/0006-consumer-group-coordination.md)
 7. [Transactions](docs/adr/0007-transactions.md)
 8. [Virtual-thread networking](docs/adr/0008-virtual-thread-networking.md)
+9. [Cluster-gated Kafka transaction protocol V2](docs/adr/0009-kafka-transaction-v2.md)
 
 ## Production readiness
 

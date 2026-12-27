@@ -1,7 +1,8 @@
 # Reproducible benchmarking
 
 I separate correctness regressions, capacity qualification, and product comparisons because they answer different
-questions.
+questions. The [CI regression gate](performance-regression.md) uses a small fixed workload and explicit thresholds.
+Use the comparison below when the question is how two brokers behave under the same load.
 
 ## Same-workload Cascade/Kafka comparison
 

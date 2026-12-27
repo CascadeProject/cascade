@@ -1,5 +1,8 @@
 # Cascade launch announcement
 
+These are historical posts. For the current installation command, see the [quick start](../README.md#quick-start).
+For new announcements, use the [release notes](releases/README.md) and [social preview](assets/cascade-social.png).
+
 ## 1.3.1 security patch post
 
 I've published `miladsade96/cascade:1.3.1` to address the Debian libc/OpenSSL findings in the 1.3.0 image. It uses a

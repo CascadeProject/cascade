@@ -4,6 +4,9 @@ I publish Cascade as `miladsade96/cascade` and keep the image contract deliberat
 broker, every broker option remains a normal command argument, `/var/lib/cascade` is the persistent data root, port 9092
 is the Kafka listener, and port 9404 is reserved for operations.
 
+For a shorter setup example, see the [Docker Hub overview](dockerhub.md). For version-specific changes and
+upgrade boundaries, see the [release notes index](releases/README.md).
+
 ## Image design
 
 I build the application, Scala runtime, and compression codecs in a JDK 21 stage, create a musl-native module-limited
@@ -17,7 +20,7 @@ with a minimal Alpine package installation. The final image:
 - includes an internal Java readiness probe against `/ready`;
 - declares `/var/lib/cascade` as the durable volume;
 - carries OCI source, version, revision, creation-time, and license labels;
-- uses pinned Alpine/musl runtime packages without glibc or OpenSSL, with Java TLS supplied by the JDK; and
+- uses pinned Alpine/musl runtime packages without glibc or OpenSSL, with Java TLS supplied by the JDK;
 - loads build-extracted Snappy, LZ4, and Zstd native libraries from the read-only `/opt/cascade/native` tree, so
   hardened `noexec` temporary storage remains compatible with compaction; and
 - is qualified and published for `linux/amd64` with SBOM and provenance attestations. ARM64 publication remains disabled
@@ -59,7 +62,8 @@ in the [1.3.1 notes](releases/1.3.1.md). Historical sizes and test counts are re
 I mark `1.12.0`, `1.13.0`, `1.14.0`, and `1.15.0` as deprecated because Docker Scout identifies `CVE-2026-107891` in
 their Alpine musl `1.2.6-r2` package. Docker Hub has no per-tag deprecation flag, so I keep their immutable bytes for
 historical and rolling-upgrade reproduction and publish the warning in the repository Overview. I do not deploy them.
-Version `1.16.0` pins patched musl `1.2.6-r6` and shows no vulnerabilities in Docker Hub.
+Version `1.16.0` pinned musl `1.2.6-r6`. Its [release scan](container-security.md#1160-published-release-status)
+is historical evidence, not a guarantee about the current vulnerability database.
 
 I retain the older 1.2.0 image's size, ID, and client checks only in
 its [historical qualification report](performance/2026-09-02-incremental-coordinator.md); those numbers are not

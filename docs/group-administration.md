@@ -79,7 +79,9 @@ until the members have left or expired.
 
 ## Qualification and remaining work
 
-The test boundary includes byte-level flexible and legacy frames, Kafka 4.3.1 Admin lifecycle tests, modern detailed
+The [original administration tests](performance/2026-09-08-group-administration.md) cover group summaries and deletion.
+The [consumer protocol campaign](performance/2026-09-13-consumer-protocol.md) adds detailed modern group inspection.
+Together these cover byte-level flexible and legacy frames, Kafka 4.3.1 Admin lifecycle tests, modern detailed
 descriptions, state and type filters, missing and active groups, selected and full deletion, topic IDs, member-epoch
 fencing, backward state decoding, broker restart, and three-broker coordinator failover. The 2026-09-13 full run passed
 552/552 tests after a real-client check found and fixed one assignment-structure framing defect and the full suite found
