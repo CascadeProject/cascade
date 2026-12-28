@@ -33,6 +33,7 @@ final class KafkaBroker(
   private val peerSecurityMetrics = PeerSecurityMetrics()
   private val authenticationMetrics = AuthenticationMetrics()
   private val startedAtNanos = AtomicLong(0L)
+  private val startDurationNanos = AtomicLong(0L)
   private val shutdownMarker = ShutdownMarker(config.dataDirectory)
   val recoveryMode: RecoveryMode = shutdownMarker.beginRecovery()
   private val tlsContext = Option.when(config.security.protocol.tls) {
@@ -219,6 +220,7 @@ final class KafkaBroker(
     running.set(true)
     acceptThread = Thread.ofPlatform().name("cascade-acceptor").start(() => acceptLoop())
     cluster.start()
+    startDurationNanos.set(System.nanoTime() - startedAtNanos.get())
     operations.foreach(_.start())
     capacity.foreach(_.start())
     if operationalEventsEnabled then
@@ -287,6 +289,7 @@ final class KafkaBroker(
       totalDiskBytes = fileStore.getTotalSpace,
       heapUsedBytes = runtime.totalMemory() - runtime.freeMemory(),
       heapMaxBytes = runtime.maxMemory(),
+      startDurationNanos = startDurationNanos.get(),
       peerSecurity = peerSecurityMetrics.snapshot,
       authentication = authenticationMetrics.snapshot,
       tlsReload = tlsContext.map(_.snapshot).getOrElse(cascade.security.TlsReloadSnapshot.Empty),

@@ -30,7 +30,10 @@ final class OperationsServer(
     val state = health()
     HttpResult(if state.ready then 200 else 503, OperationsJson.health("readiness", state.ready, state))
   }
-  register("/metrics") { _ => HttpResult(200, PrometheusMetrics.encode(snapshot()), PrometheusMetrics.ContentType) }
+  register("/metrics") { _ =>
+    val measured = snapshot().copy(gc = GcTotals.current)
+    HttpResult(200, PrometheusMetrics.encode(measured), PrometheusMetrics.ContentType)
+  }
   register("/v1/status") { _ =>
     val current = snapshot()
     HttpResult(200, OperationsJson.status(current, health()))

@@ -25,7 +25,17 @@ final class PrometheusMetricsSuite extends FunSuite:
     assert(output.contains("cascade_distributed_quota_configuration_mismatches_total{node_id=\"7\"} 2.0\n"))
     assert(output.contains("cascade_distributed_quota_failures_total{node_id=\"7\"} 3.0\n"))
     assert(output.contains("cascade_coordinator_delta_bytes_total{node_id=\"7\"} 0.0\n"))
-    assertEquals(output.linesIterator.count(_.startsWith("cascade_")), 164)
+    assertEquals(output.linesIterator.count(_.startsWith("cascade_")), 165)
+  }
+
+  test("GC measurements use seconds and skip unknown JVM counters") {
+    val gc = GcTotals.from(List((2L, 800L), (3L, 450L), (-1L, -1L)))
+    val output = PrometheusMetrics.encode(snapshot.copy(gc = gc, startDurationNanos = 250000000L))
+    assert(output.contains("cascade_jvm_gc_collections_total{node_id=\"7\"} 5.0\n"))
+    assert(output.contains("cascade_jvm_gc_collection_seconds_total{node_id=\"7\"} 1.25\n"))
+    assert(output.contains("cascade_broker_start_duration_seconds{node_id=\"7\"} 0.25\n"))
+    assertEquals(GcTotals.from(List((-1L, -1L))), GcTotals())
+    assert(!PrometheusMetrics.encode(snapshot).contains("cascade_jvm_gc_"))
   }
 
   test("metadata persistence and replication expose bounded node-only measurements") {

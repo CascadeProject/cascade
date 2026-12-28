@@ -39,6 +39,13 @@ final class OperationsIntegrationSuite extends munit.FunSuite:
       assertEquals(metrics.statusCode(), 200)
       assert(metrics.body().contains("cascade_disk_usable_bytes"))
       assert(metrics.body().contains("cascade_broker_up"))
+      def value(body: String, key: String): Double =
+        body.linesIterator.find(_.startsWith(key + "{")).getOrElse(fail(key)).split(" ").last.toDouble
+      val next = get(port, "/metrics").body()
+      assert(value(next, "cascade_broker_start_duration_seconds") > 0)
+      for key <- List("cascade_jvm_gc_collections_total", "cascade_jvm_gc_collection_seconds_total") do
+        assert(value(metrics.body(), key) >= 0)
+        assert(value(next, key) >= value(metrics.body(), key))
     finally
       broker.close()
       deleteTree(directory)

@@ -29,7 +29,7 @@ RUN ./sbt stage && \
 FROM ${RUNTIME_JDK_IMAGE} AS java-runtime-build
 
 RUN "$JAVA_HOME/bin/jlink" \
-      --add-modules java.base,java.net.http,jdk.crypto.ec,jdk.httpserver,jdk.unsupported \
+      --add-modules java.base,java.management,java.net.http,jdk.crypto.ec,jdk.httpserver,jdk.unsupported \
       --compress=zip-6 \
       --no-header-files \
       --no-man-pages \

@@ -5,6 +5,18 @@ import cascade.coordinator.{CoordinatorMetricsSnapshot, CoordinatorPublicationSn
 import cascade.security.{DistributedQuotaSnapshot, RequestQuotaSnapshot, TlsReloadSnapshot}
 
 import java.util.concurrent.atomic.AtomicLong
+import scala.jdk.CollectionConverters.*
+
+final case class GcTotals(collections: Option[Long] = None, millis: Option[Long] = None)
+
+object GcTotals:
+  private lazy val collectors = java.lang.management.ManagementFactory.getGarbageCollectorMXBeans.asScala.toList
+
+  def current: GcTotals = from(collectors.map(bean => (bean.getCollectionCount, bean.getCollectionTime)))
+
+  private[operations] def from(samples: List[(Long, Long)]): GcTotals =
+    def total(values: List[Long]): Option[Long] = values.filter(_ >= 0L).reduceOption(_ + _)
+    GcTotals(total(samples.map(_._1)), total(samples.map(_._2)))
 
 final case class TrafficSnapshot(
                                   requests: Long,
@@ -102,7 +114,9 @@ final case class BrokerMetricsSnapshot(
                                         offsetBatch: cascade.group.OffsetBatchSnapshot = cascade.group.OffsetBatchSnapshot(),
                                         coordinatorReads: CoordinatorReadSnapshot = CoordinatorReadSnapshot(),
                                         coordinatorQuorum: CoordinatorQuorumSnapshot = CoordinatorQuorumSnapshot(),
-                                        distributedQuota: DistributedQuotaSnapshot = DistributedQuotaSnapshot()
+                                        distributedQuota: DistributedQuotaSnapshot = DistributedQuotaSnapshot(),
+                                        startDurationNanos: Long = 0L,
+                                        gc: GcTotals = GcTotals()
                                       )
 
 object PrometheusMetrics:
@@ -113,6 +127,9 @@ object PrometheusMetrics:
     val builder = StringBuilder(4096)
     gauge(builder, "cascade_broker_up", "Whether the broker is running.", if snapshot.running then 1d else 0d, labels)
     gauge(builder, "cascade_broker_uptime_seconds", "Broker process uptime in seconds.", snapshot.uptimeMillis / 1000d, labels)
+    gauge(builder, "cascade_broker_start_duration_seconds", "Time from start invocation through cluster startup.", snapshot.startDurationNanos / 1e9, labels)
+    snapshot.gc.collections.foreach(n => counter(builder, "cascade_jvm_gc_collections_total", "Completed JVM collections.", n.toDouble, labels))
+    snapshot.gc.millis.foreach(n => counter(builder, "cascade_jvm_gc_collection_seconds_total", "Approximate accumulated collection time across JVM collectors.", n / 1000d, labels))
     gauge(builder, "cascade_broker_clustered", "Whether cluster mode is enabled.", if snapshot.clustered then 1d else 0d, labels)
     gauge(builder, "cascade_broker_controller_id", "Current metadata controller node ID.", snapshot.controllerId.toDouble, labels)
     gauge(builder, "cascade_broker_fenced", "Whether this broker is fenced.", if snapshot.brokerFenced then 1d else 0d, labels)

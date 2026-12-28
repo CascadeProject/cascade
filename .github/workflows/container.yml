@@ -170,6 +170,7 @@ jobs:
 
       - name: Verify image security metadata and Kafka data flow
         run: |
+          docker exec cascade-smoke /opt/java/bin/java --list-modules | grep '^java.management@'
           test "$(docker inspect --format '{{.Config.User}}' cascade:smoke)" = "65532:65532"
           test "$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.source"}}' cascade:smoke)" = "https://github.com/CascadeProject/cascade"
           test "$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' cascade:smoke)" = "$GITHUB_SHA"
