@@ -52,9 +52,16 @@ if ($javaVersion -notmatch 'version "(2[1-9]|[3-9][0-9])') {
 
 function Invoke-CascadeSbt {
     param([string]$Directory, [string[]]$Commands)
+    # Historical worktrees need dependencies not present in the current release cache.
+    # Use the reviewed mirrors only for CI; preserve local repository policies.
+    $repositories = @()
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        $configPath = Join-Path $repository 'project/rolling-repositories'
+        $repositories = @('-Dsbt.override.build.repos=true', "-Dsbt.repository.config=$configPath")
+    }
     Push-Location $Directory
     try {
-        & $javaExecutable -Xms256m -Xmx2g '-Dsbt.supershell=false' '-Dsbt.log.noformat=true' '-Dsbt.server.autostart=false' -jar $launcher @Commands
+        & $javaExecutable -Xms256m -Xmx2g '-Dsbt.supershell=false' '-Dsbt.log.noformat=true' '-Dsbt.server.autostart=false' @repositories -jar $launcher @Commands
         if ($LASTEXITCODE -ne 0) { throw "sbt failed in $Directory with exit code $LASTEXITCODE" }
     }
     finally {

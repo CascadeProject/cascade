@@ -1,0 +1,5 @@
+[repositories]
+  local
+  maven-central
+  apache-central: https://repo.maven.apache.org/maven2/
+  google-central: https://maven-central.storage-download.googleapis.com/maven2/

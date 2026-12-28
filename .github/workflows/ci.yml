@@ -198,6 +198,12 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: sbt
+          cache-dependency-path: |
+            build.sbt
+            project/build.properties
+            project/plugins.sbt
+            project/rolling-repositories
+            compatibility/releases/${{ matrix.baseline }}.properties
       - name: Qualify pinned baseline against current release
         shell: pwsh
         run: ./scripts/qualify-rolling-upgrade.ps1 -Baseline '${{ matrix.baseline }}' -Report artifacts/rolling-upgrade.json

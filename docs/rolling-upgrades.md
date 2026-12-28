@@ -1,5 +1,10 @@
 # Rolling upgrade and downgrade runbook
 
+The CI matrix caches dependencies separately for each pinned baseline. The rolling runner uses
+[Maven Central endpoints](../project/rolling-repositories) for both worktrees in Actions so throttling
+on one endpoint need not block an uncached predecessor. Local runs keep the operator's sbt settings.
+Dependency resolution failure blocks the test; it is not evidence that an upgrade succeeded or failed.
+
 I qualify a release against a real historical binary instead of changing a version string on the current code. The 1.0.0
 baseline is commit `c61264bf304719403b77c9b60709801be544373e`; I keep that version, revision, and its original 290-test
 evidence in `compatibility/releases/1.0.0.properties`.
