@@ -328,7 +328,8 @@ The [qualification guide](docs/qualification.md) lists focused commands. The ful
 
 ## Operations and deployment
 
-- Prometheus metrics with bounded labels, alerts, and a Grafana dashboard.
+- [Prometheus alerts and Grafana](docs/operations.md#kubernetes-monitoring-pack) with per-broker availability.
+- [Offline AWS soak reports](docs/soak-report.md) for the frozen 1.18.1 cluster kit (HTML, PDF and JSON).
 - Separate liveness, readiness, and authenticated status endpoints.
 - Structured rotating events and capacity alert/resolution events.
 - Checksummed backup verification and restore, plus local and coordinated all-voter online snapshot barriers with atomic

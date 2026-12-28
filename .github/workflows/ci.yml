@@ -8,6 +8,28 @@ permissions:
   contents: read
 
 jobs:
+  monitoring:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Exercise offline soak analysis and PDF rendering
+        run: |
+          python3 -m venv "$RUNNER_TEMP/report"
+          source "$RUNNER_TEMP/report/bin/activate"
+          python -m pip install -r scripts/soak-report/requirements.txt pytest==8.4.2 coverage==7.13.1 pypdf==6.5.0
+          python -m coverage run --source=scripts/soak-report -m pytest -q scripts/soak-report
+          python -m coverage report --omit='*/test_report.py' --fail-under=90
+      - name: Test alert timelines and dashboard queries with pinned promtool
+        run: |
+          archive=prometheus-3.5.0.linux-amd64.tar.gz
+          curl --fail --location --retry 3 --max-time 180 "https://github.com/prometheus/prometheus/releases/download/v3.5.0/$archive" -o "$RUNNER_TEMP/$archive"
+          echo "e811827af26d822afb09a4f28314f61b618b12cff5369835a67f674d8b46f39a  $RUNNER_TEMP/$archive" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" --strip-components=1 prometheus-3.5.0.linux-amd64/promtool
+          python3 scripts/test-monitoring.py "$RUNNER_TEMP/promtool"
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 30

@@ -109,8 +109,8 @@ torn-tail truncation are durability signals. These metrics have only the bounded
 For [consumer group administration](group-administration.md) I compare listing snapshots with returned entries,
 descriptions with hits, and deletion attempts with failures. A failure is not automatically an incident: an active
 group, denied ACL, coordinator move, or rejected checkpoint can all be expected. I investigate the error mix and
-coordinator health before retrying. These six counters use only `node_id`; the complete metric fixture now has 164 fixed
-series per broker with the configured mechanism/quota labels.
+coordinator health before retrying. These six counters use only `node_id`. The test fixture has 165 fixed
+series with its configured mechanism/quota labels, plus up to two supported JVM collector counters on a live scrape.
 
 I run the repeatable [coordinator scale qualification](coordinator-architecture.md) before release. CI archives its JSON
 evidence for 1,000 groups, 32 concurrent workers, controller failover, and complete broker restart. I require zero
@@ -217,6 +217,32 @@ The generated `cascade-grafana-dashboard` ConfigMap has the `grafana_dashboard=1
 imports it automatically when configured for that label. I keep alert routing, receivers, silences, and escalation
 policy in the platform Alertmanager configuration because those values contain organization-specific endpoints and
 secrets.
+
+### Monitoring after 1.18.1
+
+The supplied pack expects one cluster with `namespace="cascade"`, `service="cascade-operations"` and
+`node_id` values 1, 2 and 3. I check these labels in Prometheus before enabling notifications. For another
+deployment I change the selectors and the expected IDs in the [rules](../deploy/kubernetes/prometheus-rules.yaml)
+and [dashboard](../deploy/kubernetes/dashboards/cascade.json) together. I scope the receiver to the deployment.
+The [rule tests](../scripts/monitoring.test.yml) exercise actual time series. From the repository root I run
+`python scripts/test-monitoring.py` with promtool 3.5.0 on PATH, or pass its absolute path as the first argument.
+
+- `cascade:broker_up:expected` retains a zero for each missing broker. `CascadeBrokerDown` fires after two
+  minutes at zero, including a target that disappears from discovery. Allow for scrape staleness before the timer.
+  Check Prometheus targets, the token, pod endpoints and network policy before assuming the process died.
+  A stopped Prometheus cannot page on its own: monitor the scraper externally.
+- `CascadeControllerDisagreement` compares the controller IDs reported by this deployment. Check quorum,
+  fencing and peer connectivity before restarting anything. Do not stop a second voter during an outage.
+- `CascadeBrokerRestartLoop` detects two observed drops of uptime in 15 minutes on the same series. A change
+  of instance label or a restart between samples can hide resets. Check pod events and termination reasons.
+  `cascade_broker_start_duration_seconds` measures entry into broker start through cluster startup, not JVM
+  launch, constructor work, an election or time until clients recover.
+- `cascade_jvm_gc_collections_total` and `cascade_jvm_gc_collection_seconds_total` sum supported JVM collector
+  counters at scrape time. Unsupported measurements are omitted. `CascadeGcPressure` watches a five-minute
+  rate above 0.2 collection seconds per second for ten minutes. This is not a stop-the-world pause fraction.
+  Compare the heap floor, available disk, traffic and mean processing time before changing JVM limits.
+
+The [AWS report guide](soak-report.md) uses archived samples, without changing any running broker.
 
 ## Startup and shutdown checklist
 
