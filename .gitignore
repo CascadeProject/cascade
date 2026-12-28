@@ -12,6 +12,10 @@ node_modules/
 **/bin/
 **/obj/
 /artifacts/
+/.venv/
+__pycache__/
+.pytest_cache/
+.coverage
 
 /docs/launch-announcement.md
 /RealProjectsToTestCascade/
