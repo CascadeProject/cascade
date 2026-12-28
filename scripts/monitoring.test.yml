@@ -1,0 +1,96 @@
+rule_files: [rules.yml]
+evaluation_interval: 1m
+tests:
+  - name: one target disappears, then recovers; another namespace cannot mask it
+    interval: 1m
+    input_series:
+      - series: 'cascade_broker_up{namespace="cascade",service="cascade-operations",node_id="1"}'
+        values: '1x6'
+      - series: 'cascade_broker_up{namespace="cascade",service="cascade-operations",node_id="2",pod="cascade-2-0"}'
+        values: '1 stale _ _ 1 1 1'
+      - series: 'cascade_broker_up{namespace="cascade",service="cascade-operations",node_id="3"}'
+        values: '1x6'
+      - series: 'cascade_broker_up{namespace="other",service="cascade-operations",node_id="2"}'
+        values: '1x6'
+    alert_rule_test:
+      - {eval_time: 2m, alertname: CascadeBrokerDown, exp_alerts: []}
+      - eval_time: 3m
+        alertname: CascadeBrokerDown
+        exp_alerts:
+          - exp_labels: {namespace: cascade, service: cascade-operations, node_id: "2", severity: critical}
+            exp_annotations: &down
+              summary: Cascade broker metrics are unavailable
+              description: A Cascade broker has been down or absent from monitoring for two minutes.
+      - {eval_time: 4m, alertname: CascadeBrokerDown, exp_alerts: []}
+  - name: complete outage
+    interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: CascadeBrokerDown
+        exp_alerts:
+          - exp_labels: {namespace: cascade, service: cascade-operations, node_id: "1", severity: critical}
+            exp_annotations: *down
+          - exp_labels: {namespace: cascade, service: cascade-operations, node_id: "2", severity: critical}
+            exp_annotations: *down
+          - exp_labels: {namespace: cascade, service: cascade-operations, node_id: "3", severity: critical}
+            exp_annotations: *down
+  - name: zero to missing keeps the same timer
+    interval: 1m
+    input_series:
+      - series: 'cascade_broker_up{namespace="cascade",service="cascade-operations",node_id="1"}'
+        values: '1x5'
+      - series: 'cascade_broker_up{namespace="cascade",service="cascade-operations",node_id="2"}'
+        values: '1x5'
+      - series: 'cascade_broker_up{namespace="cascade",service="cascade-operations",node_id="3",instance="replaced"}'
+        values: '1 0 stale _ 1'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: CascadeBrokerDown
+        exp_alerts:
+          - exp_labels: {namespace: cascade, service: cascade-operations, node_id: "3", severity: critical}
+            exp_annotations: *down
+      - {eval_time: 4m, alertname: CascadeBrokerDown, exp_alerts: []}
+  - name: restart and GC with sustained pressure
+    interval: 1m
+    input_series:
+      - series: 'cascade_broker_uptime_seconds{node_id="1"}'
+        values: '100 160 10 70 1 61'
+      - series: 'cascade_jvm_gc_collection_seconds_total{node_id="2"}'
+        values: '0+18x20'
+    alert_rule_test:
+      - {eval_time: 2m, alertname: CascadeBrokerRestartLoop, exp_alerts: []}
+      - eval_time: 4m
+        alertname: CascadeBrokerRestartLoop
+        exp_alerts:
+          - exp_labels: {node_id: "1", severity: warning}
+            exp_annotations:
+              summary: Cascade broker repeatedly restarted
+              description: Inspect JVM exits, memory pressure and the data volume before another restart.
+      - {eval_time: 9m, alertname: CascadeGcPressure, exp_alerts: []}
+      - eval_time: 16m
+        alertname: CascadeGcPressure
+        exp_alerts:
+          - exp_labels: {node_id: "2", severity: warning}
+            exp_annotations:
+              summary: Cascade JVM collection time is elevated
+              description: Compare collector time with heap, request latency and restart history.
+  - name: disagreeing voters and a separate namespace
+    interval: 1m
+    input_series:
+      - series: 'cascade_broker_controller_id{namespace="cascade",service="cascade-operations",node_id="1"}'
+        values: '1x8'
+      - series: 'cascade_broker_controller_id{namespace="cascade",service="cascade-operations",node_id="2"}'
+        values: '1 1 1 2 2 2 1'
+      - series: 'cascade_broker_controller_id{namespace="other",service="cascade-operations",node_id="1"}'
+        values: '3x8'
+    alert_rule_test:
+      - {eval_time: 2m, alertname: CascadeControllerDisagreement, exp_alerts: []}
+      - eval_time: 5m
+        alertname: CascadeControllerDisagreement
+        exp_alerts:
+          - exp_labels: {namespace: cascade, service: cascade-operations, severity: critical}
+            exp_annotations:
+              summary: Cascade brokers disagree about the controller
+              description: The monitored brokers report more than one active controller ID.
+      - {eval_time: 6m, alertname: CascadeControllerDisagreement, exp_alerts: []}

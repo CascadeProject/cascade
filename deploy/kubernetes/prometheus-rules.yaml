@@ -8,8 +8,17 @@ spec:
   groups:
     - name: cascade.availability
       rules:
+        # Match the three --node-id values in statefulsets.yaml, even after target discovery forgets a pod.
+        - record: cascade:broker_up:expected
+          expr: |
+            max by (namespace, service, node_id) (
+              cascade_broker_up{namespace="cascade",service="cascade-operations",node_id=~"1|2|3"}
+            )
+            or 0 * absent(cascade_broker_up{namespace="cascade",service="cascade-operations",node_id="1"})
+            or 0 * absent(cascade_broker_up{namespace="cascade",service="cascade-operations",node_id="2"})
+            or 0 * absent(cascade_broker_up{namespace="cascade",service="cascade-operations",node_id="3"})
         - alert: CascadeBrokerDown
-          expr: cascade_broker_up == 0 or absent(cascade_broker_up)
+          expr: cascade:broker_up:expected == 0
           for: 2m
           labels:
             severity: critical
@@ -25,7 +34,7 @@ spec:
             summary: Cascade broker is fenced
             description: A broker cannot safely serve replicated writes or controller work.
         - alert: CascadeControllerDisagreement
-          expr: count(count_values("controller_id", cascade_broker_controller_id)) > 1
+          expr: count by (namespace, service) (count_values by (namespace, service) ("controller_id", cascade_broker_controller_id{namespace="cascade",service="cascade-operations"})) > 1
           for: 2m
           labels:
             severity: critical
@@ -66,6 +75,21 @@ spec:
           annotations:
             summary: Cascade JVM heap usage is sustained above 85 percent
             description: Inspect traffic, segment indexes, client cardinality, and GC before scaling.
+        - alert: CascadeGcPressure
+          expr: rate(cascade_jvm_gc_collection_seconds_total[5m]) > 0.2
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: Cascade JVM collection time is elevated
+            description: Compare collector time with heap, request latency and restart history.
+        - alert: CascadeBrokerRestartLoop
+          expr: resets(cascade_broker_uptime_seconds[15m]) >= 2
+          labels:
+            severity: warning
+          annotations:
+            summary: Cascade broker repeatedly restarted
+            description: Inspect JVM exits, memory pressure and the data volume before another restart.
         - alert: CascadeOffsetBatchAdmissionRejected
           expr: increase(cascade_offset_batch_rejected_total[5m]) > 0
           for: 2m

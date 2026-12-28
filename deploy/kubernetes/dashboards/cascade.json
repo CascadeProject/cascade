@@ -10,7 +10,7 @@
       "title": "Brokers up",
       "targets": [
         {
-          "expr": "sum(cascade_broker_up)",
+          "expr": "sum(cascade:broker_up:expected)",
           "refId": "A"
         }
       ],
@@ -26,7 +26,7 @@
       "title": "Fenced brokers",
       "targets": [
         {
-          "expr": "sum(cascade_broker_fenced)",
+          "expr": "sum(cascade_broker_fenced{namespace=\"cascade\",service=\"cascade-operations\"})",
           "refId": "A"
         }
       ],
@@ -48,7 +48,7 @@
       },
       "targets": [
         {
-          "expr": "min(cascade_disk_usable_bytes)",
+          "expr": "min(cascade_disk_usable_bytes{namespace=\"cascade\",service=\"cascade-operations\"})",
           "refId": "A"
         }
       ],
@@ -70,7 +70,7 @@
       },
       "targets": [
         {
-          "expr": "sum(cascade_flush_pending_bytes)",
+          "expr": "sum(cascade_flush_pending_bytes{namespace=\"cascade\",service=\"cascade-operations\"})",
           "refId": "A"
         }
       ],
@@ -86,7 +86,7 @@
       "title": "Active connections",
       "targets": [
         {
-          "expr": "sum(cascade_connections_active)",
+          "expr": "sum(cascade_connections_active{namespace=\"cascade\",service=\"cascade-operations\"})",
           "refId": "A"
         }
       ],
@@ -102,7 +102,7 @@
       "title": "In-flight requests",
       "targets": [
         {
-          "expr": "sum(cascade_requests_inflight)",
+          "expr": "sum(cascade_requests_inflight{namespace=\"cascade\",service=\"cascade-operations\"})",
           "refId": "A"
         }
       ],
@@ -124,12 +124,12 @@
       },
       "targets": [
         {
-          "expr": "sum(rate(cascade_request_bytes_total[5m]))",
+          "expr": "sum(rate(cascade_request_bytes_total{namespace=\"cascade\",service=\"cascade-operations\"}[5m]))",
           "legendFormat": "ingress",
           "refId": "A"
         },
         {
-          "expr": "sum(rate(cascade_response_bytes_total[5m]))",
+          "expr": "sum(rate(cascade_response_bytes_total{namespace=\"cascade\",service=\"cascade-operations\"}[5m]))",
           "legendFormat": "egress",
           "refId": "B"
         }
@@ -146,12 +146,12 @@
       "title": "Request rate and failures",
       "targets": [
         {
-          "expr": "sum(rate(cascade_requests_total[5m]))",
+          "expr": "sum(rate(cascade_requests_total{namespace=\"cascade\",service=\"cascade-operations\"}[5m]))",
           "legendFormat": "requests",
           "refId": "A"
         },
         {
-          "expr": "sum(rate(cascade_request_failures_total[5m]))",
+          "expr": "sum(rate(cascade_request_failures_total{namespace=\"cascade\",service=\"cascade-operations\"}[5m]))",
           "legendFormat": "failures",
           "refId": "B"
         }
@@ -174,12 +174,12 @@
       },
       "targets": [
         {
-          "expr": "cascade_jvm_heap_used_bytes",
+          "expr": "cascade_jvm_heap_used_bytes{namespace=\"cascade\",service=\"cascade-operations\"}",
           "legendFormat": "node {{node_id}} used",
           "refId": "A"
         },
         {
-          "expr": "cascade_jvm_heap_max_bytes",
+          "expr": "cascade_jvm_heap_max_bytes{namespace=\"cascade\",service=\"cascade-operations\"}",
           "legendFormat": "node {{node_id}} max",
           "refId": "B"
         }
@@ -202,7 +202,7 @@
       },
       "targets": [
         {
-          "expr": "sum by (quota) (rate(cascade_traffic_quota_throttle_seconds_total[5m]))",
+          "expr": "sum by (quota) (rate(cascade_traffic_quota_throttle_seconds_total{namespace=\"cascade\",service=\"cascade-operations\"}[5m]))",
           "legendFormat": "{{quota}}",
           "refId": "A"
         }
@@ -219,22 +219,22 @@
       "title": "Acknowledged coordinator reads",
       "targets": [
         {
-          "expr": "sum(rate(cascade_coordinator_offset_read_snapshots_total[5m]))",
+          "expr": "sum(rate(cascade_coordinator_offset_read_snapshots_total{namespace=\"cascade\",service=\"cascade-operations\"}[5m]))",
           "legendFormat": "offset snapshots",
           "refId": "A"
         },
         {
-          "expr": "sum(rate(cascade_coordinator_offset_read_keys_total[5m]))",
+          "expr": "sum(rate(cascade_coordinator_offset_read_keys_total{namespace=\"cascade\",service=\"cascade-operations\"}[5m]))",
           "legendFormat": "offset keys",
           "refId": "B"
         },
         {
-          "expr": "sum(rate(cascade_coordinator_stable_offset_snapshots_total[5m]))",
+          "expr": "sum(rate(cascade_coordinator_stable_offset_snapshots_total{namespace=\"cascade\",service=\"cascade-operations\"}[5m]))",
           "legendFormat": "stable offsets",
           "refId": "C"
         },
         {
-          "expr": "sum(rate(cascade_coordinator_transaction_visibility_snapshots_total[5m]))",
+          "expr": "sum(rate(cascade_coordinator_transaction_visibility_snapshots_total{namespace=\"cascade\",service=\"cascade-operations\"}[5m]))",
           "legendFormat": "transaction visibility",
           "refId": "D"
         }
@@ -251,32 +251,32 @@
       "title": "Consumer group administration",
       "targets": [
         {
-          "expr": "sum(rate(cascade_coordinator_group_list_snapshots_total[5m]))",
+          "expr": "sum(rate(cascade_coordinator_group_list_snapshots_total{namespace=\"cascade\",service=\"cascade-operations\"}[5m]))",
           "legendFormat": "list requests",
           "refId": "A"
         },
         {
-          "expr": "sum(rate(cascade_coordinator_group_list_entries_total[5m]))",
+          "expr": "sum(rate(cascade_coordinator_group_list_entries_total{namespace=\"cascade\",service=\"cascade-operations\"}[5m]))",
           "legendFormat": "listed groups",
           "refId": "B"
         },
         {
-          "expr": "sum(rate(cascade_coordinator_group_describe_snapshots_total[5m]))",
+          "expr": "sum(rate(cascade_coordinator_group_describe_snapshots_total{namespace=\"cascade\",service=\"cascade-operations\"}[5m]))",
           "legendFormat": "describe requests",
           "refId": "C"
         },
         {
-          "expr": "sum(rate(cascade_coordinator_group_describe_hits_total[5m]))",
+          "expr": "sum(rate(cascade_coordinator_group_describe_hits_total{namespace=\"cascade\",service=\"cascade-operations\"}[5m]))",
           "legendFormat": "describe hits",
           "refId": "D"
         },
         {
-          "expr": "sum(rate(cascade_coordinator_group_delete_attempts_total[5m]))",
+          "expr": "sum(rate(cascade_coordinator_group_delete_attempts_total{namespace=\"cascade\",service=\"cascade-operations\"}[5m]))",
           "legendFormat": "delete attempts",
           "refId": "E"
         },
         {
-          "expr": "sum(rate(cascade_coordinator_group_delete_failures_total[5m]))",
+          "expr": "sum(rate(cascade_coordinator_group_delete_failures_total{namespace=\"cascade\",service=\"cascade-operations\"}[5m]))",
           "legendFormat": "delete failures",
           "refId": "F"
         }
@@ -293,22 +293,22 @@
       "title": "Distributed quota coordination",
       "targets": [
         {
-          "expr": "sum(rate(cascade_distributed_quota_reservations_total[5m]))",
+          "expr": "sum(rate(cascade_distributed_quota_reservations_total{namespace=\"cascade\",service=\"cascade-operations\"}[5m]))",
           "legendFormat": "reservations",
           "refId": "A"
         },
         {
-          "expr": "sum(rate(cascade_distributed_quota_forwarded_total[5m]))",
+          "expr": "sum(rate(cascade_distributed_quota_forwarded_total{namespace=\"cascade\",service=\"cascade-operations\"}[5m]))",
           "legendFormat": "forwarded",
           "refId": "B"
         },
         {
-          "expr": "sum(rate(cascade_distributed_quota_failures_total[5m]))",
+          "expr": "sum(rate(cascade_distributed_quota_failures_total{namespace=\"cascade\",service=\"cascade-operations\"}[5m]))",
           "legendFormat": "failures",
           "refId": "C"
         },
         {
-          "expr": "sum(rate(cascade_distributed_quota_configuration_mismatches_total[5m]))",
+          "expr": "sum(rate(cascade_distributed_quota_configuration_mismatches_total{namespace=\"cascade\",service=\"cascade-operations\"}[5m]))",
           "legendFormat": "configuration mismatches",
           "refId": "D"
         }
@@ -318,6 +318,144 @@
         "w": 24,
         "x": 0,
         "y": 36
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Brokers by expected ID",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "cascade:broker_up:expected",
+          "legendFormat": "broker {{node_id}}",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 44
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Controller per broker",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "cascade_broker_controller_id{namespace=\"cascade\",service=\"cascade-operations\"}",
+          "legendFormat": "broker {{node_id}}",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 44
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "GC collection seconds per second",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "rate(cascade_jvm_gc_collection_seconds_total{namespace=\"cascade\",service=\"cascade-operations\"}[5m])",
+          "legendFormat": "broker {{node_id}}",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 52
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Broker start duration",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "cascade_broker_start_duration_seconds{namespace=\"cascade\",service=\"cascade-operations\"}",
+          "legendFormat": "broker {{node_id}}",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 52
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Disk free by broker",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "cascade_disk_usable_bytes{namespace=\"cascade\",service=\"cascade-operations\"} / cascade_disk_total_bytes{namespace=\"cascade\",service=\"cascade-operations\"}",
+          "legendFormat": "broker {{node_id}}",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 60
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Mean request processing time",
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "rate(cascade_request_processing_seconds_total{namespace=\"cascade\",service=\"cascade-operations\"}[5m]) / (rate(cascade_requests_total{namespace=\"cascade\",service=\"cascade-operations\"}[5m]) > 0)",
+          "legendFormat": "broker {{node_id}}",
+          "refId": "A"
+        }
+      ],
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 60
       }
     }
   ],
@@ -337,5 +475,5 @@
   "timezone": "browser",
   "title": "Cascade production overview",
   "uid": "cascade-production",
-  "version": 1
+  "version": 2
 }
